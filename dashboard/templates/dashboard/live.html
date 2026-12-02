@@ -27,9 +27,13 @@ th:first-child,td:first-child{text-align:left}th{font-size:13px;font-weight:500}
 details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summary{cursor:pointer;color:var(--muted);width:fit-content}.archive{max-height:250px}
 .footer{font-size:13px;margin-top:15px}#error{padding:10px 0;color:var(--amber)}[hidden]{display:none!important}
 @media(max-width:700px){header>div,main{padding-left:14px;padding-right:14px}.metrics{gap:8px;grid-template-columns:1fr 1fr}.card:last-child{grid-column:1/-1}.card,section{padding:13px}.chart{height:176px}.row{gap:8px}th,td{padding:9px 6px}}
+.history-controls,.dates{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.history-controls{margin-top:12px}
+.history-controls .periods:last-child{margin-left:auto}.chart-wrap{position:relative}.chart{touch-action:pan-y}
+.chart-tooltip{position:absolute;top:4px;pointer-events:none;z-index:1;padding:8px 10px;border:1px solid #456176;border-radius:6px;background:#09131e;color:var(--white);white-space:pre-line;font-size:13px}
+#history-error{margin-top:8px}button:disabled{opacity:.55;cursor:default}
 </style>
 </head>
-<body data-api="{% url 'dashboard:data' %}">
+<body data-api="{% url 'dashboard:data' %}" data-export="{% url 'dashboard:export_history' %}">
 <header><div><strong class="brand">SOLAR <span>SCADA</span></strong><span class="muted">Мониторинг станции</span></div></header>
 <main>
 <div class="toolbar"><div><h1>JezSolar</h1><p class="muted">Солнечная электростанция · 1,2 МВт</p></div>
@@ -45,11 +49,28 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 <div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
 </section>
 <section>
-<div class="chart-head"><h2>История мощности</h2><div class="row"><div class="periods" role="group" aria-label="Интервал графика"><button id="ten" type="button" aria-pressed="true">10 минут</button><button id="hour" type="button" aria-pressed="false">1 час</button></div><label for="day">Дата</label><input id="day" type="date"><button type="button" id="today">Сегодня</button></div></div>
-<div class="history-meta"><p id="metric" class="muted">Активная мощность станции, кВт</p><p class="history-kwh"><span id="energy-label">Выработка</span> <strong id="history-energy">—</strong></p></div>
-<svg id="chart" class="chart" aria-label="История активной мощности станции" role="img" hidden></svg>
+<div class="chart-head">
+<h2>История мощности</h2><button type="button" id="export" disabled>Скачать Excel</button>
+</div>
+<div class="history-controls">
+<div class="dates"><label for="from">С</label><input id="from" type="date" required>
+<label for="to">По</label><input id="to" type="date" required></div>
+<div class="periods" role="group" aria-label="Быстрый выбор периода">
+<button id="today" type="button">День</button><button id="month" type="button">1 месяц</button>
+<button id="two-months" type="button">2 месяца</button><button id="three-months" type="button">3 месяца</button>
+</div>
+<div class="periods" role="group" aria-label="Шаг графика">
+<button id="ten" type="button" aria-pressed="true">10 минут</button><button id="hour" type="button" aria-pressed="false">1 час</button>
+</div>
+</div>
+<p id="history-error" class="warning" role="alert" hidden></p>
+<div class="history-meta"><div><p id="selected-dates"></p><p id="metric" class="muted">Активная мощность станции, кВт</p></div><p class="history-kwh"><span id="energy-label">Выработка за период</span> <strong id="history-energy">—</strong></p></div>
+<div class="chart-wrap" id="chart-wrap" hidden>
+<svg id="chart" class="chart" aria-label="История мощности. Стрелки влево и вправо выбирают интервал." role="img" tabindex="0"></svg>
+<output id="chart-tooltip" class="chart-tooltip" hidden></output>
+</div>
 <p class="empty" id="empty">Загрузка истории…</p>
-<details><summary>Показания по интервалам</summary><div class="scroll archive"><table><thead><tr><th>Начало интервала</th><th>Источник</th><th>Инверторы</th><th>Мощность, кВт</th></tr></thead><tbody id="history"></tbody></table></div></details>
+<details id="history-details"><summary>Показания по интервалам</summary><div class="scroll archive"><table><thead><tr><th>Дата и время станции</th><th>Источник</th><th>Инверторы</th><th>Мощность, кВт</th></tr></thead><tbody id="history"></tbody></table></div></details>
 </section>
 <div class="footer"><span>Местное время станции</span><span>Обновление экрана каждые 30 секунд</span></div>
 <noscript>Для отображения показаний включите JavaScript.</noscript>
@@ -58,7 +79,59 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 "use strict";
 const el = id => document.getElementById(id);
 const fmt = (v, n) => v == null ? "—" : Number(v).toLocaleString("ru-RU", {minimumFractionDigits:n, maximumFractionDigits:n});
-let chosen = "", intervalMinutes = 10, revision = 0, series = [];
+const historyPreferencesKey = "jezsolar.history";
+let intervalMinutes = 10, revision = 0, series = [], stationToday = "", reportUrl = null;
+let chartGeometry = null, selectedPoint = null, followToday = true;
+function updateIntervalButtons() {
+  el("ten").setAttribute("aria-pressed",intervalMinutes===10);
+  el("hour").setAttribute("aria-pressed",intervalMinutes===60);
+}
+try {
+  const saved = JSON.parse(localStorage.getItem(historyPreferencesKey));
+  if (saved) {
+    el("from").value = saved.from || saved.date || "";
+    el("to").value = saved.to || saved.date || "";
+    followToday = saved.followToday ?? !(el("from").value || el("to").value);
+    if (saved.interval === 60) intervalMinutes = 60;
+  }
+} catch {
+  // Browser storage can be disabled.
+}
+updateIntervalButtons();
+function saveHistoryPreferences() {
+  try {
+    localStorage.setItem(historyPreferencesKey, JSON.stringify({
+      from:el("from").value, to:el("to").value, interval:intervalMinutes, followToday,
+    }));
+  } catch {
+    // Keep the selection in the current tab.
+  }
+}
+const localDate = day => day.split("-").reverse().join(".");
+const dateObject = day => new Date(day+"T00:00:00Z");
+const isoDay = day => day.toISOString().slice(0,10);
+function preset(months) {
+  if (!stationToday) return;
+  const first = dateObject(stationToday);
+  if (months) {
+    const day = first.getUTCDate();
+    const lastOfCurrentMonth = new Date(first);
+    lastOfCurrentMonth.setUTCMonth(first.getUTCMonth()+1,0);
+    first.setUTCDate(1);
+    if(day===lastOfCurrentMonth.getUTCDate()) {
+      first.setUTCMonth(first.getUTCMonth()-months+1);
+    } else {
+      first.setUTCMonth(first.getUTCMonth()-months);
+      const lastOfStartMonth = new Date(first);
+      lastOfStartMonth.setUTCMonth(first.getUTCMonth()+1,0);
+      first.setUTCDate(Math.min(day,lastOfStartMonth.getUTCDate())+1);
+    }
+  }
+  followToday=months===0;
+  el("from").value=isoDay(first);
+  el("to").value=stationToday;
+  changeSelection();
+}
 function row(parent, values) {
   const tr = parent.insertRow();
   values.forEach(value => { tr.insertCell().textContent = value; });
@@ -73,43 +146,102 @@ function svg(tag, attributes, text) {
   if (text!=null) node.textContent=text;
   return node;
 }
+function hidePoint() {
+  selectedPoint=null;
+  if(chartGeometry) chartGeometry.marker.setAttribute("visibility","hidden");
+  el("chart-tooltip").hidden=true;
+}
+function showPoint(index) {
+  if(!chartGeometry || !series.length) return;
+  const {x,y,marker,guide,dot,width}=chartGeometry;
+  selectedPoint=Math.max(0,Math.min(series.length-1,index));
+  const point=series[selectedPoint], position=x(selectedPoint);
+  marker.setAttribute("visibility","visible");
+  guide.setAttribute("x1",position); guide.setAttribute("x2",position);
+  dot.setAttribute("visibility",point.kw==null?"hidden":"visible");
+  if(point.kw!=null) {
+    dot.setAttribute("cx",position); dot.setAttribute("cy",y(Number(point.kw)));
+  }
+  const tooltip=el("chart-tooltip");
+  const exact=point.kw==null?"Нет данных":String(point.kw).replace(".",",")+" кВт";
+  tooltip.textContent=localDate(point.date)+" · "+point.time+" (время станции)\n"+exact;
+  tooltip.hidden=false;
+  tooltip.style.left=Math.max(0,Math.min(width-tooltip.offsetWidth,position+9))+"px";
+}
 function draw(records) {
-  const chart=el("chart"), empty=el("empty");
-  chart.replaceChildren();
-  const points=records.filter(r=>r.kw!=null);
-  chart.toggleAttribute("hidden",!points.length); empty.hidden=!!points.length;
-  if (!points.length) {
-    empty.textContent=records.length ? "В этот день пока нет полного опроса шести инверторов." : "За выбранную дату записей нет.";
-    return;
-  }
-  const width=Math.max(300,chart.clientWidth), height=chart.clientHeight || 208;
+  const chart=el("chart"), wrap=el("chart-wrap"), empty=el("empty");
+  const previous=selectedPoint;
+  chartGeometry=null; hidePoint(); chart.replaceChildren();
+  wrap.hidden=!records.length; empty.hidden=!!records.length;
+  if(!records.length) return;
+  const width=chart.clientWidth, height=chart.clientHeight || 208;
+  const left=42, right=width-10, top=14, bottom=height-36;
   chart.setAttribute("viewBox","0 0 "+width+" "+height);
-  const mins=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
-  const start=0, end=1440;
-  const pmax=Math.max(1,...points.map(p=>Number(p.kw))), pmin=Math.min(0,...points.map(p=>Number(p.kw)));
-  const quantum=pmax>500?200:pmax>100?50:pmax>10?10:1;
-  const top=Math.ceil(pmax/quantum)*quantum, bottom=Math.floor(pmin/quantum)*quantum;
-  const x=m=>55+(m-start)/(end-start)*(width-74), y=v=>12+(top-v)/(top-bottom)*(height-42);
-  [bottom,(top+bottom)/2,top].forEach(v=>{
-    chart.append(svg("line",{x1:55,x2:width-19,y1:y(v),y2:y(v),stroke:"#304658"}));
-    chart.append(svg("text",{x:48,y:y(v)+4,"text-anchor":"end"},fmt(v,Number.isInteger(v)?0:1)));
-  });
-  for(const [m,anchor] of [[start,"start"],[Math.round((end+start)/2),"middle"],[end,"end"]]){
-    const time=String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
-    chart.append(svg("text",{x:x(m),y:height-4,"text-anchor":anchor},time));
+  const numeric=records.filter(record=>record.kw!=null).map(record=>Number(record.kw));
+  const low=Math.min(0,...numeric), high=Math.max(1,...numeric);
+  const x=index=>left+index/Math.max(1,records.length-1)*(right-left);
+  const y=value=>bottom-(value-low)/(high-low)*(bottom-top);
+  for(const value of [low,(low+high)/2,high]) {
+    chart.append(svg("line",{x1:left,x2:right,y1:y(value),y2:y(value),stroke:"#304658"}));
+    chart.append(svg("text",{x:left-5,y:y(value)+4,"text-anchor":"end"},fmt(value,Number.isInteger(value)?0:1)));
   }
-  let last=null;
-  for (const p of points) {
-    const m=mins(p.time), v=Number(p.kw);
-    if(last && m-last.m===intervalMinutes && last.source===p.source) chart.append(svg("line",{x1:x(last.m),x2:x(m),y1:y(last.v),y2:y(v),stroke:"#69e9b0","stroke-width":2}));
-    const dot=svg("circle",{cx:x(m),cy:y(v),r:points.length>50?2.2:4,fill:"#69e9b0"});
-    dot.append(svg("title",{},p.time+" · "+fmt(v,3)+" кВт")); chart.append(dot);
-    last={m,v,source:p.source};
+  const sameDay=records[0].date===records.at(-1).date;
+  for(const position of [0,.5,1]) {
+    const index=Math.round(position*(records.length-1)), point=records[index];
+    const label=sameDay?point.time:localDate(point.date);
+    chart.append(svg("text",{x:x(index),y:height-10,"text-anchor":position===0?"start":position===1?"end":"middle"},label));
+  }
+  const segments=[];
+  let continuous=false;
+  records.forEach((point,index)=>{
+    if(point.kw==null) {continuous=false;return;}
+    const px=x(index).toFixed(2), py=y(Number(point.kw)).toFixed(2);
+    segments.push((continuous?"L":"M")+px+","+py);
+    if(!continuous && (index===records.length-1 || records[index+1].kw==null)) segments.push("h0.1");
+    continuous=true;
+  });
+  chart.append(svg("path",{d:segments.join(""),fill:"none",stroke:"#69e9b0","stroke-width":1.6,"stroke-linecap":"round"}));
+  const marker=svg("g",{visibility:"hidden","pointer-events":"none"});
+  const guide=svg("line",{y1:top,y2:bottom,stroke:"#a4b6c5","stroke-dasharray":"3 3"});
+  const dot=svg("circle",{r:5,fill:"#69e9b0",stroke:"#09131e","stroke-width":2});
+  marker.append(guide,dot); chart.append(marker);
+  chartGeometry={x,y,marker,guide,dot,width,left,right};
+  if(previous!=null) showPoint(previous);
+}
+function selectPointer(event) {
+  if(!chartGeometry) return;
+  const {left,right}=chartGeometry;
+  const x=event.clientX-el("chart").getBoundingClientRect().left;
+  showPoint(Math.round((x-left)/(right-left)*(series.length-1)));
+}
+el("chart").addEventListener("pointermove",event=>{if(event.pointerType==="mouse") selectPointer(event);});
+el("chart").addEventListener("pointerdown",selectPointer);
+el("chart").addEventListener("pointerleave",event=>{if(event.pointerType==="mouse") hidePoint();});
+el("chart").addEventListener("blur",hidePoint);
+el("chart").addEventListener("keydown",event=>{
+  if(event.key==="Escape") hidePoint();
+  if(event.key!=="ArrowLeft" && event.key!=="ArrowRight") return;
+  event.preventDefault();
+  showPoint(selectedPoint==null?0:selectedPoint+(event.key==="ArrowLeft"?-1:1));
+});
+function renderHistoryTable() {
+  const body=el("history");
+  body.replaceChildren();
+  if(!el("history-details").open) return;
+  for(const record of [...series].reverse()) {
+    const source=record.source==="archive"?"Архив":record.source==="live"?"Онлайн":"—";
+    row(body,[localDate(record.date)+" "+record.time,source,record.count==null?"—":record.count+"/6",fmt(record.kw,3)]);
   }
 }
+el("history-details").addEventListener("toggle",renderHistoryTable);
 function render(data) {
   el("error").hidden=true;
-  if(!chosen) el("day").value=data.day;
+  stationToday=data.today;
+  if(followToday) {
+    el("from").value=data.date_from;
+    el("to").value=data.date_to;
+  }
+  el("selected-dates").textContent=localDate(data.date_from)+" — "+localDate(data.date_to);
   el("latest").textContent=data.latest || "Нет замеров";
   el("power").textContent=fmt(data.power,3); el("energy").textContent=fmt(data.energy,2);
   el("count").textContent=data.count;
@@ -119,18 +251,31 @@ function render(data) {
   else status("Свежие данные","good");
   el("devices").replaceChildren();
   data.devices.forEach(d=>row(el("devices"),[d.name,d.time||"—",fmt(d.kw,3),fmt(d.daily,2),fmt(d.total,2)]));
-  el("history").replaceChildren();
-  for (const r of [...data.history].reverse()) row(el("history"),[r.time,r.source==="archive"?"Архив":"Онлайн",r.count==null?"Неполный":r.count+"/6",fmt(r.kw,3)]);
   el("metric").textContent=intervalMinutes===60 ? "Средняя мощность за час по счётчикам, кВт" : "Активная мощность, кВт · архив по двум замерам, онлайн по одному";
-  el("energy-label").textContent=data.energy_hours===24 ? "Выработка за сутки" : "Выработка за "+data.energy_hours+" из 24 ч";
+  const complete=data.energy_hours===data.energy_expected_hours;
+  el("energy-label").textContent=complete?"Выработка за период":"Выработка за период · неполная ("+data.energy_hours+" из "+data.energy_expected_hours+" ч)";
+  el("energy-label").classList.toggle("warning",!complete);
   el("history-energy").textContent=data.history_energy_kwh==null ? "—" : fmt(data.history_energy_kwh,2)+" кВт·ч";
-  series=data.history; draw(series);
+  series=data.history; draw(series); renderHistoryTable();
+  reportUrl=new URL(document.body.dataset.export,location.href);
+  reportUrl.search=new URLSearchParams({from:data.date_from,to:data.date_to,interval:data.interval_minutes});
+  el("export").disabled=false;
 }
 async function refresh() {
   const mine=++revision;
   try {
     const url=new URL(document.body.dataset.api,location.href);
-    if(chosen) url.searchParams.set("date",chosen);
+    const from=el("from").value, to=el("to").value;
+    if(!followToday) {
+      if(!from || !to || from>to || (dateObject(to)-dateObject(from))/86400000>=93) {
+        el("history-error").hidden=false;
+        el("history-error").textContent="Укажите период от 1 до 93 дней.";
+        return;
+      }
+      url.searchParams.set("from",from);
+      url.searchParams.set("to",to);
+    }
+    el("history-error").hidden=true;
     url.searchParams.set("interval",intervalMinutes);
     const result=await fetch(url,{cache:"no-store"});
     if(mine!==revision) return;
@@ -146,21 +291,36 @@ async function refresh() {
     el("error").hidden=false; el("error").textContent=err.message;
     el("devices").replaceChildren(); el("history").replaceChildren();
     for(const k of ["power","energy","count","latest","history-energy"]) el(k).textContent="—";
-    el("energy-label").textContent="Выработка"; series=[]; draw(series); el("empty").textContent="История временно недоступна.";
+    el("energy-label").textContent="Выработка за период"; el("export").disabled=true; series=[]; draw(series); el("empty").textContent="История временно недоступна.";
   }
+}
+function changeSelection() {
+  saveHistoryPreferences();
+  hidePoint();
+  el("export").disabled=true;
+  el("selected-dates").textContent="";
+  el("history-energy").textContent="—";
+  el("energy-label").textContent="Выработка за период";
+  series=[]; draw(series); el("empty").textContent="Загрузка истории…"; renderHistoryTable();
+  refresh();
 }
 for (const [id,minutes] of [["ten",10],["hour",60]]) {
   el(id).addEventListener("click",()=>{
-    if (intervalMinutes===minutes) return;
+    if(intervalMinutes===minutes) return;
     intervalMinutes=minutes;
-    el("ten").setAttribute("aria-pressed",minutes===10); el("hour").setAttribute("aria-pressed",minutes===60);
-    series=[]; draw(series); el("empty").textContent="Загрузка…"; el("history").replaceChildren();
-    refresh();
+    updateIntervalButtons();
+    changeSelection();
   });
 }
-el("day").addEventListener("change",()=>{chosen=el("day").value;refresh();});
-el("today").addEventListener("click",()=>{chosen="";refresh();});
-window.addEventListener("resize",()=>{if(series.length)draw(series);});
+for(const [id,months] of [["today",0],["month",1],["two-months",2],["three-months",3]]) {
+  el(id).addEventListener("click",()=>preset(months));
+}
+for(const id of ["from","to"]) el(id).addEventListener("change",()=>{
+  followToday=false;
+  changeSelection();
+});
+el("export").addEventListener("click",()=>{if(reportUrl) location.href=reportUrl;});
+window.addEventListener("resize",()=>{if(series.length) draw(series);});
 refresh(); setInterval(refresh,30000);
 </script>
 </body>

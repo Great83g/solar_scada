@@ -1,13 +1,19 @@
+import json
+from bisect import bisect_left
+from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError, connection
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
+
+from .report import workbook
 
 LOCAL = ZoneInfo("Asia/Almaty")
 UNITS = {2: "COM1-12", 1: "COM1-13", 3: "COM1-14",
@@ -47,7 +53,7 @@ ARCHIVE_HOURS = """
     ORDER BY r.observed_at
 """
 
-LIVE_HOURS = """
+LIVE_HOUR_INVERTERS = """
     WITH boundaries AS (
         SELECT slot_start, unit_id, total_energy_kwh
         FROM telemetry_jezsolar_pilot
@@ -55,19 +61,25 @@ LIVE_HOURS = """
           AND EXTRACT(MINUTE FROM slot_start AT TIME ZONE 'Asia/Almaty') = 0
           AND observed_at >= slot_start AND observed_at < slot_start + interval '1 minute'
     )
-    SELECT a.slot_start, count(*), sum(b.total_energy_kwh - a.total_energy_kwh)
+    SELECT a.slot_start, a.unit_id, b.total_energy_kwh - a.total_energy_kwh AS kw
     FROM boundaries a JOIN boundaries b
       ON b.unit_id = a.unit_id AND b.slot_start = a.slot_start + interval '1 hour'
     WHERE b.total_energy_kwh >= a.total_energy_kwh
-    GROUP BY a.slot_start ORDER BY a.slot_start
+"""
+LIVE_HOURS = f"""
+    SELECT slot_start, count(*), sum(kw)
+    FROM ({LIVE_HOUR_INVERTERS}) AS hourly
+    GROUP BY slot_start ORDER BY slot_start
 """
 
 
-def hourly_history(cursor, start, end, has_archive):
+def hourly_history(cursor, start, end, has_archive, has_live=True):
     archive = []
     if has_archive:
         cursor.execute(ARCHIVE_HOURS, [start, end])
         archive = cursor.fetchall()
+    if not has_live:
+        return combine_history([], archive)
     cursor.execute(LIVE_HOURS, [start, end])
     return combine_history(cursor.fetchall(), archive)
 
@@ -111,11 +123,61 @@ def snapshot(rows, history, day, now):
         "energy": sum(v[2] for v in readings.values()) if full else None,
         "devices": devices,
         "history": [
-            {"time": slot.astimezone(LOCAL).strftime("%H:%M"), "count": count,
+            {"date": slot.astimezone(LOCAL).date().isoformat(),
+             "time": slot.astimezone(LOCAL).strftime("%H:%M"), "count": count,
              "kw": power if count == len(UNITS) else None, "source": source[0] if source else "live"}
             for slot, count, power, *source in history
         ],
     }
+
+
+def selection(query, today):
+    interval = query.get("interval", "10")
+    if interval not in ("10", "60"):
+        raise ValueError("Доступны интервалы 10 и 60 минут.")
+    try:
+        explicit_range = "from" in query or "to" in query
+        if explicit_range:
+            first = date.fromisoformat(query.get("from", ""))
+            last = date.fromisoformat(query.get("to", ""))
+        else:
+            first = last = date.fromisoformat(query["date"]) if "date" in query else today
+        start = datetime.combine(first, time.min, LOCAL)
+        end = datetime.combine(last + timedelta(days=1), time.min, LOCAL)
+    except (ValueError, OverflowError):
+        raise ValueError("Проверьте даты.") from None
+    if first > last or (last - first).days >= 93:
+        raise ValueError("Укажите период от 1 до 93 дней.")
+    return start, end, int(interval), explicit_range
+
+
+def read_history(cursor, start, end, interval, has_archive, has_live):
+    hours = hourly_history(cursor, start, end, has_archive, has_live)
+    if interval == 60:
+        return hours, hours
+    live_history, archived = [], []
+    if has_live:
+        cursor.execute(HISTORY, [start, end])
+        live_history = cursor.fetchall()
+    if has_archive:
+        cursor.execute(ARCHIVE_HISTORY, [start, end])
+        archived = cursor.fetchall()
+    return combine_history(live_history, archived), hours
+
+
+def complete_slots(history, start, end, interval):
+    recorded = {record[0]: record for record in history}
+    slot = start
+    step = timedelta(minutes=interval)
+    while slot < end:
+        yield recorded.get(slot, (slot, None, None, None))
+        slot += step
+
+
+def available_tables(cursor):
+    cursor.execute("SELECT to_regclass(%s), to_regclass(%s)",
+                   [TABLE, "telemetry_jezsolar_archive_rows"])
+    return tuple(value is not None for value in cursor.fetchone())
 
 
 @require_GET
@@ -123,42 +185,153 @@ def snapshot(rows, history, day, now):
 def data(request):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Требуется вход."}, status=403)
-    interval = request.GET.get("interval", "10")
-    if interval not in ("10", "60"):
-        return JsonResponse({"error": "Доступны интервалы 10 и 60 минут."}, status=400)
     now = timezone.now()
     today = now.astimezone(LOCAL).date()
     try:
-        day = date.fromisoformat(request.GET["date"]) if "date" in request.GET else today
-        start = datetime.combine(day, time.min, LOCAL)
-        end = start + timedelta(days=1)
-    except (ValueError, OverflowError):
-        return JsonResponse({"error": "Проверьте дату."}, status=400)
+        start, end, interval, explicit_range = selection(request.GET, today)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
     try:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT to_regclass(%s)", [TABLE])
-            if cursor.fetchone()[0] is None:
+            has_live, has_archive = available_tables(cursor)
+            if not (has_live or has_archive):
                 return JsonResponse({"error": "Ожидается первый запуск сборщика."}, status=503)
-            cursor.execute(LATEST)
-            rows = cursor.fetchall()
-            cursor.execute("SELECT to_regclass(%s)", ["telemetry_jezsolar_archive_rows"])
-            has_archive = cursor.fetchone()[0] is not None
-            hours = hourly_history(cursor, start, end, has_archive)
-            if interval == "60":
-                history = hours
-            else:
-                cursor.execute(HISTORY, [start, end])
-                live_history = cursor.fetchall()
-                archived = []
-                if has_archive:
-                    cursor.execute(ARCHIVE_HISTORY, [start, end])
-                    archived = cursor.fetchall()
-                history = combine_history(live_history, archived)
+            rows = []
+            if has_live:
+                cursor.execute(LATEST)
+                rows = cursor.fetchall()
+            history, hours = read_history(cursor, start, end, interval, has_archive, has_live)
     except DatabaseError:
         return JsonResponse({"error": "Не удалось прочитать телеметрию из базы."}, status=503)
-    result = snapshot(rows, history, day, now)
-    # One hour at P kW contributes P kWh. Count only complete six-inverter hours.
+    if explicit_range or "date" not in request.GET:
+        history = complete_slots(history, start, end, interval)
+    result = snapshot(rows, history, start.date(), now)
     verified = [kw for _, count, kw, _ in hours if count == len(UNITS) and kw is not None]
-    result.update(interval_minutes=int(interval), energy_hours=len(verified),
-                  history_energy_kwh=sum(verified) if verified else None)
+    result.update(interval_minutes=interval, energy_hours=len(verified),
+                  energy_expected_hours=(end - start).days * 24,
+                  history_energy_kwh=sum(verified) if verified else None,
+                  date_from=start.date().isoformat(),
+                  date_to=(end.date() - timedelta(days=1)).isoformat())
     return JsonResponse(result)
+
+
+def archive_number(value):
+    try:
+        number = Decimal(value.strip().replace(",", "."))
+        return number if number.is_finite() else None
+    except (AttributeError, InvalidOperation):
+        return None
+
+
+def archived_inverters(cursor, start, end, interval):
+    dataset = "all_inverters_5min.csv"
+    cursor.execute("SELECT headers FROM telemetry_jezsolar_archive_files WHERE dataset = %s", [dataset])
+    header_row = cursor.fetchone()
+    if not header_row:
+        return {}
+    headers = header_row[0]
+    if isinstance(headers, str):
+        headers = json.loads(headers)
+    names = {''.join(c for c in label.casefold() if c.isalnum()): index
+             for index, label in enumerate(headers)}
+    candidates = ("packw", "pkw", "activepowerkw") if interval == 10 else (
+        "eactotalkwh", "eactotal", "totalenergykwh",
+    )
+    index = next((names[key] for key in candidates if key in names), None)
+    if index is None:
+        return {}
+
+    # A missing hourly boundary can be recovered between identical counter readings.
+    padding = timedelta(days=1) if interval == 60 else timedelta()
+    cursor.execute("""
+        SELECT observed_at, device_key, cells ->> %s
+        FROM telemetry_jezsolar_archive_rows
+        WHERE dataset = %s AND observed_at BETWEEN %s AND %s
+        ORDER BY observed_at
+    """, [index, dataset, start - padding, end + padding])
+    readings = defaultdict(lambda: defaultdict(set))
+    for slot, device, text in cursor.fetchall():
+        readings[device][slot].add(archive_number(text))
+
+    result = {}
+    for device, samples in readings.items():
+        times = list(samples)
+        def reading(slot):
+            values = samples.get(slot)
+            if values is not None:
+                return next(iter(values)) if len(values) == 1 else None
+            if interval == 60:
+                position = bisect_left(times, slot)
+                if 0 < position < len(times):
+                    before, after = samples[times[position - 1]], samples[times[position]]
+                    if before == after and len(before) == 1:
+                        return next(iter(before))
+            return None
+
+        for slot, *_ in complete_slots([], start, end, interval):
+            left = reading(slot)
+            right = reading(slot + timedelta(minutes=5 if interval == 10 else 60))
+            if left is None or right is None:
+                continue
+            if interval == 10:
+                result[slot, device] = (left + right) / 2
+            elif right >= left:
+                result[slot, device] = right - left
+    return result
+
+
+def live_inverters(cursor, start, end, interval):
+    if interval == 60:
+        query = LIVE_HOUR_INVERTERS
+    else:
+        query = f"""
+            SELECT slot_start, unit_id, active_power_kw FROM {TABLE}
+            WHERE slot_start >= %s AND slot_start < %s AND unit_id BETWEEN 1 AND 6
+        """
+    cursor.execute(query, [start, end])
+    return {(slot, UNITS[unit]): kw for slot, unit, kw in cursor.fetchall()}
+
+
+@require_GET
+@never_cache
+def export_history(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Требуется вход."}, status=403)
+    try:
+        start, end, interval, _ = selection(request.GET, timezone.now().astimezone(LOCAL).date())
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    try:
+        with connection.cursor() as cursor:
+            has_live, has_archive = available_tables(cursor)
+            history, _ = read_history(cursor, start, end, interval, has_archive, has_live)
+            live = live_inverters(cursor, start, end, interval) if has_live else {}
+            archive = archived_inverters(cursor, start, end, interval) if has_archive else {}
+    except DatabaseError:
+        return JsonResponse({"error": "Не удалось прочитать телеметрию из базы."}, status=503)
+
+    def rows():
+        yield ("Дата", "Время станции", "Станция, кВт",
+               *(f"{name}, кВт" for name in UNITS.values()), "Полнота данных")
+        for slot, count, power, source in complete_slots(history, start, end, interval):
+            local = slot.astimezone(LOCAL)
+            station = power if count == len(UNITS) else None
+            primary, secondary = (archive, live) if source == "archive" else (live, archive)
+            devices = [
+                primary.get((slot, name)) if station is not None
+                else primary.get((slot, name), secondary.get((slot, name)))
+                for name in UNITS.values()
+            ]
+            if station is not None and all(value is not None for value in devices):
+                quality = "Полные"
+            elif station is not None or any(value is not None for value in devices):
+                quality = "Неполные"
+            else:
+                quality = "Нет данных"
+            yield (local.date().isoformat(), local.strftime("%H:%M"), station, *devices, quality)
+
+    response = HttpResponse(workbook(rows()),
+                            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    last = end.date() - timedelta(days=1)
+    response["Content-Disposition"] = f'attachment; filename="JezSolar_{start.date()}_{last}_{interval}min.xlsx"'
+    return response

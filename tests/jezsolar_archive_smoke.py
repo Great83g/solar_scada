@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import json
 from unittest.mock import patch
 from uuid import uuid4
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import django
@@ -43,6 +44,72 @@ def sample(path, changed=False):
 
 
 class ImportTests(unittest.TestCase):
+    def test_november_report_matches_chart_and_keeps_gaps(self):
+        from dashboard.live import LOCAL, UNITS, data, export_history
+        from dashboard.report import SHEET
+
+        def request(view, first, last, interval):
+            req = RequestFactory().get("/", {"from": first, "to": last, "interval": interval})
+            req.user = SimpleNamespace(is_authenticated=True)
+            return view(req)
+
+        with transaction.atomic(), connection.cursor() as c:
+            schema = sql.Identifier("test_export_" + uuid4().hex)
+            c.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+            c.execute(sql.SQL("SET LOCAL search_path TO {}").format(schema))
+            archive.prepare(c)
+            first = datetime(2026, 11, 1, tzinfo=LOCAL)
+            for dataset, headers in [(archive.RAW, ["Pac(kW)", "Eac Total(kWh)"]),
+                                     (archive.HOUR, ["power_kw"]),
+                                     (archive.TEN, ["station_kw"])]:
+                c.execute("INSERT INTO telemetry_jezsolar_archive_files VALUES (%s,'x',%s,0)",
+                          (dataset, json.dumps(headers)))
+            for line, value in enumerate(["0", "12.34567"], 1):
+                c.execute("""
+                    INSERT INTO telemetry_jezsolar_archive_rows (dataset,line_no,observed_at,cells)
+                    VALUES (%s,%s,%s,%s)
+                """, (archive.HOUR, line, first + timedelta(hours=line - 1), json.dumps([value])))
+            for line, name in enumerate(UNITS.values(), 1):
+                for minute, power, total in [(0,"0","50"), (5,"2","50"), (60,"0","50")]:
+                    c.execute("""
+                        INSERT INTO telemetry_jezsolar_archive_rows
+                        (dataset,line_no,observed_at,device_key,cells) VALUES (%s,%s,%s,%s,%s)
+                    """, (archive.RAW, line * 100 + minute, first + timedelta(minutes=minute),
+                          name, json.dumps([power, total])))
+            c.execute("""
+                INSERT INTO telemetry_jezsolar_archive_rows
+                (dataset,line_no,observed_at,station_kw,cells) VALUES (%s,1,%s,6,'[]')
+            """, (archive.TEN, first))
+            params = ("2026-11-01", "2026-11-30", "60")
+            chart = json.loads(request(data, *params).content)
+            response = request(export_history, *params)
+            self.assertIn("JezSolar_2026-11-01_2026-11-30_60min.xlsx", response["Content-Disposition"])
+            self.assertEqual(len(chart["history"]), 720)
+            self.assertEqual((chart["energy_hours"], chart["energy_expected_hours"]), (2, 720))
+            self.assertEqual(chart["history_energy_kwh"], "12.34567")
+
+            def cells(response):
+                with ZipFile(io.BytesIO(response.content)) as book:
+                    sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+                return [{cell.attrib["r"]: "".join(cell.itertext()) for cell in row}
+                        for row in sheet.findall(f".//{{{SHEET}}}row")]
+
+            report = cells(response)
+            self.assertEqual(len(report), 721)
+            point = chart["history"][1]
+            self.assertEqual((report[2]["A3"], report[2]["B3"], report[2]["C3"]),
+                             (point["date"], point["time"], point["kw"]))
+            self.assertEqual((report[1]["C2"], report[1]["D2"], report[1]["J2"]), ("0", "0", "Полные"))
+            self.assertIsNone(chart["history"][2]["kw"])
+            self.assertNotIn("C4", report[3])
+            self.assertEqual(report[3]["J4"], "Нет данных")
+            ten_minutes = cells(request(export_history, "2026-11-01", "2026-11-01", "10"))
+            self.assertEqual((ten_minutes[1]["C2"], ten_minutes[1]["D2"]), ("6", "1"))
+            three_months = json.loads(request(data, "2026-09-01", "2026-11-30", "60").content)
+            self.assertEqual(len(three_months["history"]), 91 * 24)
+            self.assertEqual(three_months["history"][-1]["date"], "2026-11-30")
+            transaction.set_rollback(True)
+
     def test_hourly_chart_uses_counter_deltas_and_valid_archive(self):
         from dashboard.live import LOCAL, data
         from tools.jezsolar_db_pilot import CREATE_TABLE
