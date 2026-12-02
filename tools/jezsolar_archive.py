@@ -24,7 +24,7 @@ MISSING = {"", "-", "—", "na", "nan", "n/a", "null", "none"}
 def timestamp(value):
     value = value.strip()
     try:
-        dt = datetime.fromisoformat(value)
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         dt = datetime.strptime(value, "%d.%m.%Y %H:%M:%S")
     if dt.tzinfo is None:
@@ -64,8 +64,14 @@ def locate_time(header, row):
         except ValueError:
             continue
         possible.append(i)
-    if len(possible) > 1:
-        possible = [i for i in possible if re.search("start|начал", header[i], re.I)]
+    for hint in ("start|начал", "local|местн"):
+        if len(possible) <= 1:
+            break
+        preferred = [i for i in possible if re.search(hint, header[i], re.I)]
+        if preferred:
+            possible = preferred
+    if len(possible) > 1 and len({timestamp(row[i]) for i in possible}) == 1:
+        possible = possible[:1]
     if len(possible) != 1:
         raise ValueError(f"Не удалось определить время: {header}")
     return possible[0]
