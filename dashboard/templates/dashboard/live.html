@@ -19,6 +19,9 @@ main{padding-top:28px;padding-bottom:35px}h1,h2,p{margin:0}h1{font-size:clamp(27
 section{padding:18px 22px;margin:14px 0}input,button{font:inherit;background:#162b3d;color:var(--white);border:1px solid #456176;border-radius:6px;padding:6px 10px}
 button{cursor:pointer}button:hover,button:focus,input:focus{border-color:var(--green)}button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--green)}
 .chart{width:100%;height:208px;display:block;margin:12px 0 0}.chart text{fill:var(--muted);font:12px Arial,sans-serif}
+.periods{display:inline-flex;gap:3px;border:1px solid var(--line);padding:3px;border-radius:8px}
+.periods button{border:0;background:transparent;color:var(--muted)}.periods button[aria-pressed=true]{background:#25493f;color:#a4f7c9}
+.history-meta{display:flex;align-items:baseline;justify-content:space-between;gap:6px 20px;flex-wrap:wrap;margin-top:10px}.history-kwh{font-size:17px}
 .empty{color:var(--muted);padding:30px 0;text-align:center}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:11px 9px;text-align:right;border-bottom:1px solid var(--line)}
 th:first-child,td:first-child{text-align:left}th{font-size:13px;font-weight:500}tbody tr:last-child td{border-bottom:0}.device{font-weight:600}
 details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summary{cursor:pointer;color:var(--muted);width:fit-content}.archive{max-height:250px}
@@ -42,8 +45,8 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 <div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
 </section>
 <section>
-<div class="chart-head"><h2>История мощности</h2><div class="row"><label for="day">Дата</label><input id="day" type="date"><button type="button" id="today">Сегодня</button></div></div>
-<p class="muted">Мощность станции, кВт · архив — среднее двух пятиминутных замеров, онлайн — замер раз в 10 минут</p>
+<div class="chart-head"><h2>История мощности</h2><div class="row"><div class="periods" role="group" aria-label="Интервал графика"><button id="ten" type="button" aria-pressed="true">10 минут</button><button id="hour" type="button" aria-pressed="false">1 час</button></div><label for="day">Дата</label><input id="day" type="date"><button type="button" id="today">Сегодня</button></div></div>
+<div class="history-meta"><p id="metric" class="muted">Активная мощность станции, кВт</p><p class="history-kwh"><span id="energy-label">Выработка</span> <strong id="history-energy">—</strong></p></div>
 <svg id="chart" class="chart" aria-label="История активной мощности станции" role="img" hidden></svg>
 <p class="empty" id="empty">Загрузка истории…</p>
 <details><summary>Показания по интервалам</summary><div class="scroll archive"><table><thead><tr><th>Начало интервала</th><th>Источник</th><th>Инверторы</th><th>Мощность, кВт</th></tr></thead><tbody id="history"></tbody></table></div></details>
@@ -55,7 +58,7 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 "use strict";
 const el = id => document.getElementById(id);
 const fmt = (v, n) => v == null ? "—" : Number(v).toLocaleString("ru-RU", {minimumFractionDigits:n, maximumFractionDigits:n});
-let chosen = "", revision = 0, series = [];
+let chosen = "", intervalMinutes = 10, revision = 0, series = [];
 function row(parent, values) {
   const tr = parent.insertRow();
   values.forEach(value => { tr.insertCell().textContent = value; });
@@ -82,7 +85,7 @@ function draw(records) {
   const width=Math.max(300,chart.clientWidth), height=chart.clientHeight || 208;
   chart.setAttribute("viewBox","0 0 "+width+" "+height);
   const mins=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
-  const start=Math.max(0,mins(records[0].time)-10), end=Math.min(1440,mins(records[records.length-1].time)+10);
+  const start=0, end=1440;
   const pmax=Math.max(1,...points.map(p=>Number(p.kw))), pmin=Math.min(0,...points.map(p=>Number(p.kw)));
   const quantum=pmax>500?200:pmax>100?50:pmax>10?10:1;
   const top=Math.ceil(pmax/quantum)*quantum, bottom=Math.floor(pmin/quantum)*quantum;
@@ -98,7 +101,7 @@ function draw(records) {
   let last=null;
   for (const p of points) {
     const m=mins(p.time), v=Number(p.kw);
-    if(last && m-last.m===10 && last.source===p.source) chart.append(svg("line",{x1:x(last.m),x2:x(m),y1:y(last.v),y2:y(v),stroke:"#69e9b0","stroke-width":2}));
+    if(last && m-last.m===intervalMinutes && last.source===p.source) chart.append(svg("line",{x1:x(last.m),x2:x(m),y1:y(last.v),y2:y(v),stroke:"#69e9b0","stroke-width":2}));
     const dot=svg("circle",{cx:x(m),cy:y(v),r:points.length>50?2.2:4,fill:"#69e9b0"});
     dot.append(svg("title",{},p.time+" · "+fmt(v,3)+" кВт")); chart.append(dot);
     last={m,v,source:p.source};
@@ -118,6 +121,9 @@ function render(data) {
   data.devices.forEach(d=>row(el("devices"),[d.name,d.time||"—",fmt(d.kw,3),fmt(d.daily,2),fmt(d.total,2)]));
   el("history").replaceChildren();
   for (const r of [...data.history].reverse()) row(el("history"),[r.time,r.source==="archive"?"Архив":"Онлайн",r.count==null?"Неполный":r.count+"/6",fmt(r.kw,3)]);
+  el("metric").textContent=intervalMinutes===60 ? "Средняя мощность за час по счётчикам, кВт" : "Активная мощность, кВт · архив по двум замерам, онлайн по одному";
+  el("energy-label").textContent=data.energy_hours===24 ? "Выработка за сутки" : "Выработка за "+data.energy_hours+" из 24 ч";
+  el("history-energy").textContent=data.history_energy_kwh==null ? "—" : fmt(data.history_energy_kwh,2)+" кВт·ч";
   series=data.history; draw(series);
 }
 async function refresh() {
@@ -125,6 +131,7 @@ async function refresh() {
   try {
     const url=new URL(document.body.dataset.api,location.href);
     if(chosen) url.searchParams.set("date",chosen);
+    url.searchParams.set("interval",intervalMinutes);
     const result=await fetch(url,{cache:"no-store"});
     if(mine!==revision) return;
     if(result.status===403){location.reload();return;}
@@ -138,9 +145,18 @@ async function refresh() {
     status("Нет обновления","warning");
     el("error").hidden=false; el("error").textContent=err.message;
     el("devices").replaceChildren(); el("history").replaceChildren();
-    for(const k of ["power","energy","count","latest"]) el(k).textContent="—";
-    series=[]; draw(series); el("empty").textContent="История временно недоступна.";
+    for(const k of ["power","energy","count","latest","history-energy"]) el(k).textContent="—";
+    el("energy-label").textContent="Выработка"; series=[]; draw(series); el("empty").textContent="История временно недоступна.";
   }
+}
+for (const [id,minutes] of [["ten",10],["hour",60]]) {
+  el(id).addEventListener("click",()=>{
+    if (intervalMinutes===minutes) return;
+    intervalMinutes=minutes;
+    el("ten").setAttribute("aria-pressed",minutes===10); el("hour").setAttribute("aria-pressed",minutes===60);
+    series=[]; draw(series); el("empty").textContent="Загрузка…"; el("history").replaceChildren();
+    refresh();
+  });
 }
 el("day").addEventListener("change",()=>{chosen=el("day").value;refresh();});
 el("today").addEventListener("click",()=>{chosen="";refresh();});

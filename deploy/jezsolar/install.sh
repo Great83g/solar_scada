@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
-archive=$(realpath "$1")
-logger=$2
-revision=$3
+mode=full
+if [[ $1 == --dashboard-only ]]; then
+    mode=dashboard
+    revision=$2
+else
+    archive=$(realpath "$1")
+    logger=$2
+    revision=$3
+fi
 [[ $EUID == 0 && $revision =~ ^[a-f0-9]{40}$ ]]
 src=$(cd "$(dirname "$0")/../.." && pwd)
 app=/opt/solar_scada/app
@@ -10,8 +16,11 @@ py=/opt/solar_scada/venv/bin/python
 base=/opt/solar_scada/jezsolar
 data=/var/lib/jezsolar-archive
 units=/etc/systemd/system
-"$py" -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$logger"
-test -f "$archive" && test -d "$app/dashboard"
+test -d "$app/dashboard"
+if [[ $mode == full ]]; then
+    "$py" -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$logger"
+    test -f "$archive"
+fi
 exec 9>/run/lock/jezsolar-deploy.lock
 flock -n 9 || { echo 'Другой запуск установки уже выполняется.'; exit 1; }
 install -d -m 0755 "$base" "$base/releases"
@@ -39,6 +48,45 @@ if ! systemctl is-active --quiet "$dashboard" && [[ -n $(ss -H -ltn 'sport = :80
 fi
 if [[ -e $units/$dashboard ]] && ! cmp -s "$src/deploy/jezsolar/$dashboard" "$units/$dashboard"; then
     echo 'На сервере есть другая конфигурация jezsolar-dashboard.service. Проверьте её перед заменой.'; exit 1
+fi
+if [[ $mode == dashboard ]]; then
+    previous=$(readlink -e "$base/current")
+    systemctl is-active --quiet "$dashboard"
+    # Exercise both modes on the station database before replacing the running code.
+    as_site - <<'CHECK_CHART'
+import json
+from types import SimpleNamespace
+import django
+django.setup()
+from django.test import RequestFactory
+from dashboard.live import data, overview
+for step in (10, 60):
+    request = RequestFactory().get("/data/", {"date": "2026-07-01", "interval": step}, HTTP_HOST="localhost")
+    request.user = SimpleNamespace(is_authenticated=True)
+    reply = data(request)
+    reply_data = json.loads(reply.content)
+    assert reply.status_code == 200 and reply_data["interval_minutes"] == step, reply_data.get("error")
+    assert any(row["kw"] is not None for row in reply_data["history"])
+    assert reply_data["energy_hours"] > 0
+    assert "1 час" in overview(request).content.decode()
+CHECK_CHART
+    ln -s "$release" "$stage/new-current"
+    mv -Tf "$stage/new-current" "$base/current"
+    if systemctl restart "$dashboard"; then
+        for attempt in {1..20}; do
+            code=$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8003/data/ || true)
+            if [[ $code == 403 ]]; then
+                echo 'График SCADA обновлён. Обновите вкладку 18003.'
+                exit 0
+            fi
+            sleep 1
+        done
+    fi
+    ln -s "$previous" "$stage/restore"
+    mv -Tf "$stage/restore" "$base/current"
+    systemctl restart "$dashboard"
+    echo 'Проверка запуска не прошла. Восстановлена предыдущая версия.'
+    exit 1
 fi
 # Reuse the site's previous telemetry timer if it already exists.
 service=jezsolar-telemetry.service

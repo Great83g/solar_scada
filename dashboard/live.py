@@ -36,6 +36,42 @@ ARCHIVE_HISTORY = """
 """
 
 
+# The hourly archive stores the mean power calculated from the six energy counters.
+ARCHIVE_HOURS = """
+    SELECT r.observed_at, 6, (r.cells ->> (field.ord::int - 1))::numeric
+    FROM telemetry_jezsolar_archive_files f
+    CROSS JOIN LATERAL jsonb_array_elements_text(f.headers) WITH ORDINALITY AS field(label, ord)
+    JOIN telemetry_jezsolar_archive_rows r ON r.dataset = 'station_hourly.csv'
+    WHERE f.dataset = r.dataset AND field.label = 'power_kw'
+        AND r.observed_at >= %s AND r.observed_at < %s
+    ORDER BY r.observed_at
+"""
+
+LIVE_HOURS = """
+    WITH boundaries AS (
+        SELECT slot_start, unit_id, total_energy_kwh
+        FROM telemetry_jezsolar_pilot
+        WHERE slot_start BETWEEN %s AND %s AND unit_id BETWEEN 1 AND 6
+          AND EXTRACT(MINUTE FROM slot_start AT TIME ZONE 'Asia/Almaty') = 0
+          AND observed_at >= slot_start AND observed_at < slot_start + interval '1 minute'
+    )
+    SELECT a.slot_start, count(*), sum(b.total_energy_kwh - a.total_energy_kwh)
+    FROM boundaries a JOIN boundaries b
+      ON b.unit_id = a.unit_id AND b.slot_start = a.slot_start + interval '1 hour'
+    WHERE b.total_energy_kwh >= a.total_energy_kwh
+    GROUP BY a.slot_start ORDER BY a.slot_start
+"""
+
+
+def hourly_history(cursor, start, end, has_archive):
+    archive = []
+    if has_archive:
+        cursor.execute(ARCHIVE_HOURS, [start, end])
+        archive = cursor.fetchall()
+    cursor.execute(LIVE_HOURS, [start, end])
+    return combine_history(cursor.fetchall(), archive)
+
+
 def combine_history(live, archive):
     slots = {r[0]: (*r, "archive") for r in archive}
     for r in live:
@@ -87,6 +123,9 @@ def snapshot(rows, history, day, now):
 def data(request):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Требуется вход."}, status=403)
+    interval = request.GET.get("interval", "10")
+    if interval not in ("10", "60"):
+        return JsonResponse({"error": "Доступны интервалы 10 и 60 минут."}, status=400)
     now = timezone.now()
     today = now.astimezone(LOCAL).date()
     try:
@@ -102,14 +141,24 @@ def data(request):
                 return JsonResponse({"error": "Ожидается первый запуск сборщика."}, status=503)
             cursor.execute(LATEST)
             rows = cursor.fetchall()
-            cursor.execute(HISTORY, [start, end])
-            live_history = cursor.fetchall()
             cursor.execute("SELECT to_regclass(%s)", ["telemetry_jezsolar_archive_rows"])
-            archived = []
-            if cursor.fetchone()[0] is not None:
-                cursor.execute(ARCHIVE_HISTORY, [start, end])
-                archived = cursor.fetchall()
-            history = combine_history(live_history, archived)
+            has_archive = cursor.fetchone()[0] is not None
+            hours = hourly_history(cursor, start, end, has_archive)
+            if interval == "60":
+                history = hours
+            else:
+                cursor.execute(HISTORY, [start, end])
+                live_history = cursor.fetchall()
+                archived = []
+                if has_archive:
+                    cursor.execute(ARCHIVE_HISTORY, [start, end])
+                    archived = cursor.fetchall()
+                history = combine_history(live_history, archived)
     except DatabaseError:
         return JsonResponse({"error": "Не удалось прочитать телеметрию из базы."}, status=503)
-    return JsonResponse(snapshot(rows, history, day, now))
+    result = snapshot(rows, history, day, now)
+    # One hour at P kW contributes P kWh. Count only complete six-inverter hours.
+    verified = [kw for _, count, kw, _ in hours if count == len(UNITS) and kw is not None]
+    result.update(interval_minutes=int(interval), energy_hours=len(verified),
+                  history_energy_kwh=sum(verified) if verified else None)
+    return JsonResponse(result)
