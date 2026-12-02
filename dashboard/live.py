@@ -28,6 +28,22 @@ HISTORY = """
 """
 
 
+ARCHIVE_HISTORY = """
+    SELECT observed_at, CASE WHEN station_kw IS NOT NULL THEN 6 END, station_kw
+    FROM telemetry_jezsolar_archive_rows
+    WHERE dataset = 'station_10min.csv' AND observed_at >= %s AND observed_at < %s
+    ORDER BY observed_at
+"""
+
+
+def combine_history(live, archive):
+    slots = {r[0]: (*r, "archive") for r in archive}
+    for r in live:
+        if r[0] not in slots or r[1] == len(UNITS) or slots[r[0]][2] is None:
+            slots[r[0]] = (*r, "live")
+    return sorted(slots.values())
+
+
 @login_required(login_url="admin:login")
 @require_GET
 def overview(request):
@@ -60,8 +76,8 @@ def snapshot(rows, history, day, now):
         "devices": devices,
         "history": [
             {"time": slot.astimezone(LOCAL).strftime("%H:%M"), "count": count,
-             "kw": power if count == len(UNITS) else None}
-            for slot, count, power in history
+             "kw": power if count == len(UNITS) else None, "source": source[0] if source else "live"}
+            for slot, count, power, *source in history
         ],
     }
 
@@ -87,7 +103,13 @@ def data(request):
             cursor.execute(LATEST)
             rows = cursor.fetchall()
             cursor.execute(HISTORY, [start, end])
-            history = cursor.fetchall()
+            live_history = cursor.fetchall()
+            cursor.execute("SELECT to_regclass(%s)", ["telemetry_jezsolar_archive_rows"])
+            archived = []
+            if cursor.fetchone()[0] is not None:
+                cursor.execute(ARCHIVE_HISTORY, [start, end])
+                archived = cursor.fetchall()
+            history = combine_history(live_history, archived)
     except DatabaseError:
         return JsonResponse({"error": "Не удалось прочитать телеметрию из базы."}, status=503)
     return JsonResponse(snapshot(rows, history, day, now))

@@ -1,0 +1,18 @@
+[Unit]
+Description=JezSolar SCADA dashboard
+After=network.target postgresql.service
+
+[Service]
+User=scada
+WorkingDirectory=/opt/solar_scada/jezsolar/current
+Environment=PYTHONPATH=/opt/solar_scada/jezsolar/current:/opt/solar_scada/app
+Environment=DJANGO_SETTINGS_MODULE=site_settings
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/solar_scada/venv/bin/python -m gunicorn --bind 127.0.0.1:8003 --workers 1 --threads 3 config.wsgi:application
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -43,10 +43,10 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 </section>
 <section>
 <div class="chart-head"><h2>История мощности</h2><div class="row"><label for="day">Дата</label><input id="day" type="date"><button type="button" id="today">Сегодня</button></div></div>
-<p class="muted">Сумма шести инверторов, кВт · шаг опроса 10 минут</p>
+<p class="muted">Мощность станции, кВт · архив — среднее двух пятиминутных замеров, онлайн — замер раз в 10 минут</p>
 <svg id="chart" class="chart" aria-label="История активной мощности станции" role="img" hidden></svg>
 <p class="empty" id="empty">Загрузка истории…</p>
-<details><summary>Показания по интервалам</summary><div class="scroll archive"><table><thead><tr><th>Начало интервала</th><th>Инверторы</th><th>Мощность, кВт</th></tr></thead><tbody id="history"></tbody></table></div></details>
+<details><summary>Показания по интервалам</summary><div class="scroll archive"><table><thead><tr><th>Начало интервала</th><th>Источник</th><th>Инверторы</th><th>Мощность, кВт</th></tr></thead><tbody id="history"></tbody></table></div></details>
 </section>
 <div class="footer"><span>Местное время станции</span><span>Обновление экрана каждые 30 секунд</span></div>
 <noscript>Для отображения показаний включите JavaScript.</noscript>
@@ -98,10 +98,10 @@ function draw(records) {
   let last=null;
   for (const p of points) {
     const m=mins(p.time), v=Number(p.kw);
-    if(last && m-last.m===10) chart.append(svg("line",{x1:x(last.m),x2:x(m),y1:y(last.v),y2:y(v),stroke:"#69e9b0","stroke-width":2}));
+    if(last && m-last.m===10 && last.source===p.source) chart.append(svg("line",{x1:x(last.m),x2:x(m),y1:y(last.v),y2:y(v),stroke:"#69e9b0","stroke-width":2}));
     const dot=svg("circle",{cx:x(m),cy:y(v),r:points.length>50?2.2:4,fill:"#69e9b0"});
     dot.append(svg("title",{},p.time+" · "+fmt(v,3)+" кВт")); chart.append(dot);
-    last={m,v};
+    last={m,v,source:p.source};
   }
 }
 function render(data) {
@@ -117,7 +117,7 @@ function render(data) {
   el("devices").replaceChildren();
   data.devices.forEach(d=>row(el("devices"),[d.name,d.time||"—",fmt(d.kw,3),fmt(d.daily,2),fmt(d.total,2)]));
   el("history").replaceChildren();
-  for (const r of [...data.history].reverse()) row(el("history"),[r.time,r.count+"/6",fmt(r.kw,3)]);
+  for (const r of [...data.history].reverse()) row(el("history"),[r.time,r.source==="archive"?"Архив":"Онлайн",r.count==null?"Неполный":r.count+"/6",fmt(r.kw,3)]);
   series=data.history; draw(series);
 }
 async function refresh() {
