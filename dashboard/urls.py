@@ -1,9 +1,12 @@
 from django.urls import path
 
+from . import live
 from .views import dashboard
 
 app_name = "dashboard"
 
 urlpatterns = [
-    path("", dashboard, name="home"),
+    path("", live.overview, name="home"),
+    path("data/", live.data, name="data"),
+    path("demo/", dashboard, name="demo"),
 ]

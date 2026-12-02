@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JezSolar · Мониторинг СЭС</title>
+<style>
+:root {color-scheme:dark;--bg:#09131e;--panel:#101f2d;--line:#2a4052;--muted:#a4b6c5;--white:#eff6fb;--green:#69e9b0;--amber:#ffd58a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--white);font:15px/1.45 Arial,sans-serif;font-variant-numeric:tabular-nums}
+header{border-bottom:1px solid var(--line)}header>div,main{max-width:1300px;margin:auto;padding:16px 32px}
+header>div,.toolbar,.row,.chart-head,.footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.brand{font-size:19px;letter-spacing:.04em;font-weight:bold}.brand span{color:var(--green)}
+main{padding-top:28px;padding-bottom:35px}h1,h2,p{margin:0}h1{font-size:clamp(27px,4vw,45px);letter-spacing:-.04em}h2{font-size:19px}
+.muted,label,th,.unit,.footer{color:var(--muted)}.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:20px;padding:7px 12px}
+.pill:before{content:"";width:8px;height:8px;border-radius:100%;background:currentColor}.good{color:var(--green)}.warning{color:var(--amber)}
+.metrics{display:grid;grid-template-columns:1.2fr 1.1fr .9fr;gap:14px;margin:22px 0 16px}
+.card,section{border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.card{padding:18px 22px}.value{font-size:clamp(27px,3vw,44px);line-height:1.3;letter-spacing:-.035em;font-weight:650}.unit{font-size:16px;margin-left:5px}
+section{padding:18px 22px;margin:14px 0}input,button{font:inherit;background:#162b3d;color:var(--white);border:1px solid #456176;border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button:hover,button:focus,input:focus{border-color:var(--green)}button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--green)}
+.chart{width:100%;height:208px;display:block;margin:12px 0 0}.chart text{fill:var(--muted);font:12px Arial,sans-serif}
+.empty{color:var(--muted);padding:30px 0;text-align:center}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:11px 9px;text-align:right;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}th{font-size:13px;font-weight:500}tbody tr:last-child td{border-bottom:0}.device{font-weight:600}
+details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summary{cursor:pointer;color:var(--muted);width:fit-content}.archive{max-height:250px}
+.footer{font-size:13px;margin-top:15px}#error{padding:10px 0;color:var(--amber)}[hidden]{display:none!important}
+@media(max-width:700px){header>div,main{padding-left:14px;padding-right:14px}.metrics{gap:8px;grid-template-columns:1fr 1fr}.card:last-child{grid-column:1/-1}.card,section{padding:13px}.chart{height:176px}.row{gap:8px}th,td{padding:9px 6px}}
+</style>
+</head>
+<body data-api="{% url 'dashboard:data' %}">
+<header><div><strong class="brand">SOLAR <span>SCADA</span></strong><span class="muted">Мониторинг станции</span></div></header>
+<main>
+<div class="toolbar"><div><h1>JezSolar</h1><p class="muted">Солнечная электростанция · 1,2 МВт</p></div>
+<span id="status" class="pill" role="status">Загрузка</span></div>
+<div id="error" role="alert" hidden></div>
+<div class="metrics">
+<div class="card"><div class="muted">Активная мощность</div><span id="power" class="value good">—</span><span class="unit">кВт</span></div>
+<div class="card"><div class="muted">Выработка за день замера</div><span id="energy" class="value">—</span><span class="unit">кВт·ч</span></div>
+<div class="card"><div class="muted">Инверторы в последнем опросе</div><span id="count" class="value">—</span><span class="unit">из 6</span></div>
+</div>
+<section>
+<div class="toolbar"><h2>Последний опрос</h2><span class="muted" id="latest">—</span></div>
+<div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
+</section>
+<section>
+<div class="chart-head"><h2>История мощности</h2><div class="row"><label for="day">Дата</label><input id="day" type="date"><button type="button" id="today">Сегодня</button></div></div>
+<p class="muted">Сумма шести инверторов, кВт · шаг опроса 10 минут</p>
+<svg id="chart" class="chart" aria-label="История активной мощности станции" role="img" hidden></svg>
+<p class="empty" id="empty">Загрузка истории…</p>
+<details><summary>Показания по интервалам</summary><div class="scroll archive"><table><thead><tr><th>Начало интервала</th><th>Инверторы</th><th>Мощность, кВт</th></tr></thead><tbody id="history"></tbody></table></div></details>
+</section>
+<div class="footer"><span>Местное время станции</span><span>Обновление экрана каждые 30 секунд</span></div>
+<noscript>Для отображения показаний включите JavaScript.</noscript>
+</main>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const fmt = (v, n) => v == null ? "—" : Number(v).toLocaleString("ru-RU", {minimumFractionDigits:n, maximumFractionDigits:n});
+let chosen = "", revision = 0, series = [];
+function row(parent, values) {
+  const tr = parent.insertRow();
+  values.forEach(value => { tr.insertCell().textContent = value; });
+}
+function status(label, style) {
+  el("status").textContent=label;
+  el("status").className="pill "+style;
+}
+function svg(tag, attributes, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
+  if (text!=null) node.textContent=text;
+  return node;
+}
+function draw(records) {
+  const chart=el("chart"), empty=el("empty");
+  chart.replaceChildren();
+  const points=records.filter(r=>r.kw!=null);
+  chart.toggleAttribute("hidden",!points.length); empty.hidden=!!points.length;
+  if (!points.length) {
+    empty.textContent=records.length ? "В этот день пока нет полного опроса шести инверторов." : "За выбранную дату записей нет.";
+    return;
+  }
+  const width=Math.max(300,chart.clientWidth), height=chart.clientHeight || 208;
+  chart.setAttribute("viewBox","0 0 "+width+" "+height);
+  const mins=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
+  const start=Math.max(0,mins(records[0].time)-10), end=Math.min(1440,mins(records[records.length-1].time)+10);
+  const pmax=Math.max(1,...points.map(p=>Number(p.kw))), pmin=Math.min(0,...points.map(p=>Number(p.kw)));
+  const quantum=pmax>500?200:pmax>100?50:pmax>10?10:1;
+  const top=Math.ceil(pmax/quantum)*quantum, bottom=Math.floor(pmin/quantum)*quantum;
+  const x=m=>55+(m-start)/(end-start)*(width-74), y=v=>12+(top-v)/(top-bottom)*(height-42);
+  [bottom,(top+bottom)/2,top].forEach(v=>{
+    chart.append(svg("line",{x1:55,x2:width-19,y1:y(v),y2:y(v),stroke:"#304658"}));
+    chart.append(svg("text",{x:48,y:y(v)+4,"text-anchor":"end"},fmt(v,Number.isInteger(v)?0:1)));
+  });
+  for(const [m,anchor] of [[start,"start"],[Math.round((end+start)/2),"middle"],[end,"end"]]){
+    const time=String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+    chart.append(svg("text",{x:x(m),y:height-4,"text-anchor":anchor},time));
+  }
+  let last=null;
+  for (const p of points) {
+    const m=mins(p.time), v=Number(p.kw);
+    if(last && m-last.m===10) chart.append(svg("line",{x1:x(last.m),x2:x(m),y1:y(last.v),y2:y(v),stroke:"#69e9b0","stroke-width":2}));
+    const dot=svg("circle",{cx:x(m),cy:y(v),r:points.length>50?2.2:4,fill:"#69e9b0"});
+    dot.append(svg("title",{},p.time+" · "+fmt(v,3)+" кВт")); chart.append(dot);
+    last={m,v};
+  }
+}
+function render(data) {
+  el("error").hidden=true;
+  if(!chosen) el("day").value=data.day;
+  el("latest").textContent=data.latest || "Нет замеров";
+  el("power").textContent=fmt(data.power,3); el("energy").textContent=fmt(data.energy,2);
+  el("count").textContent=data.count;
+  if(!data.latest) status("Ожидаем первый опрос","warning");
+  else if(data.stale) status("Данные устарели","warning");
+  else if(data.count<6) status("Неполный опрос","warning");
+  else status("Свежие данные","good");
+  el("devices").replaceChildren();
+  data.devices.forEach(d=>row(el("devices"),[d.name,d.time||"—",fmt(d.kw,3),fmt(d.daily,2),fmt(d.total,2)]));
+  el("history").replaceChildren();
+  for (const r of [...data.history].reverse()) row(el("history"),[r.time,r.count+"/6",fmt(r.kw,3)]);
+  series=data.history; draw(series);
+}
+async function refresh() {
+  const mine=++revision;
+  try {
+    const url=new URL(document.body.dataset.api,location.href);
+    if(chosen) url.searchParams.set("date",chosen);
+    const result=await fetch(url,{cache:"no-store"});
+    if(mine!==revision) return;
+    if(result.status===403){location.reload();return;}
+    if(!result.ok) {
+      const reason=await result.json().catch(()=>({}));
+      throw new Error(reason.error||"Сервер не вернул показания.");
+    }
+    const data=await result.json(); if(mine===revision) render(data);
+  } catch(err) {
+    if(mine!==revision) return;
+    status("Нет обновления","warning");
+    el("error").hidden=false; el("error").textContent=err.message;
+    el("devices").replaceChildren(); el("history").replaceChildren();
+    for(const k of ["power","energy","count","latest"]) el(k).textContent="—";
+    series=[]; draw(series); el("empty").textContent="История временно недоступна.";
+  }
+}
+el("day").addEventListener("change",()=>{chosen=el("day").value;refresh();});
+el("today").addEventListener("click",()=>{chosen="";refresh();});
+window.addEventListener("resize",()=>{if(series.length)draw(series);});
+refresh(); setInterval(refresh,30000);
+</script>
+</body>
+</html>
