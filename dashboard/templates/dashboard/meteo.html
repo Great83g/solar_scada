@@ -30,7 +30,7 @@ output { white-space:pre-line; display:block; min-height:3em; }
 <section class="panel meteo-panel">
 <h2>История измерений</h2>
 <div class="row range history-form">
-<label for="channel">Показатель</label><select id="channel"><option value="100">Облучённость</option></select>
+<label for="channel">Показатель</label><select id="channel"><option value="100">Солнечная иррадиация</option></select>
 <label for="mode">Период</label><select id="mode"><option value="day">Один день</option><option value="range">Диапазон</option></select>
 <label for="from">С</label><input type="date" id="from"><span id="end-date" hidden><label for="to">По</label> <input type="date" id="to"></span>
 <button type="button" id="export" class="primary-button" disabled>Скачать Excel</button>
@@ -57,13 +57,16 @@ output { white-space:pre-line; display:block; min-height:3em; }
 <script>
 "use strict";
 const el=id=>document.getElementById(id), settings=document.body.dataset;
-const labels={100:"Облучённость",122:"Температура панелей",124:"Температура воздуха",126:"Влажность",130:"Ветер"};
+const labels={100:"Солнечная иррадиация",122:"Температура панелей",124:"Температура воздуха",126:"Влажность",130:"Ветер"};
 const quality={reported:"Получено",scale_unverified:"Исходное число · масштаб не подтверждён",missing:"Нет данных",invalid:"Недостоверно",unavailable:"Недоступно",unmapped:"Не настроен"};
 const sources={live:"Live · мгновенное",statistics:"Архив · статистика",source:"Архив · первичные измерения",power:"Мощность станции"};
 const pad=value=>String(value).padStart(2,"0");
 const isoDay=date=>date.toISOString().slice(0,10);
 const display=value=>value?value.slice(0,19).replace("T"," "):"—";
-const fmt=value=>value==null?"Нет данных":String(value).replace(".",",");
+const numberFormat=new Intl.NumberFormat("ru-RU",{minimumFractionDigits:3,maximumFractionDigits:3});
+const fmt=(value,unit)=>value==null?"Нет данных":unit==="bitmask"?String(value):numberFormat.format(value);
+const units={"W/m²":"Вт/м²","W/m2":"Вт/м²","m/s":"м/с"};
+const unitLabel=unit=>units[unit]||unit||"";
 let today="", history=null, geometry=null, active=null, version=0, excel=null;
 function latest(channels) {
   const observed=channels[0]?.observed;
@@ -73,7 +76,7 @@ function latest(channels) {
     const node=document.createElement("div"), title=document.createElement("small"), value=document.createElement("strong");
     node.className=register==="100"?"kpi featured":"kpi";
     title.textContent=label;
-    value.textContent=fmt(row?.value)+(row?.value==null?"":" "+row.unit);
+    value.textContent=fmt(row?.value)+(row?.value==null?"":" "+unitLabel(row.unit));
     node.append(title,value);
     return node;
   });
@@ -81,7 +84,8 @@ function latest(channels) {
   el("channels").replaceChildren();
   for(const row of channels) {
     const line=el("channels").insertRow();
-    for(const value of [row.register,row.label,fmt(row.value),row.unit,display(row.observed),"Live",quality[row.quality]||row.quality]) {
+    const label=row.register===100?labels[100]:row.label;
+    for(const value of [row.register,label,fmt(row.value,row.unit),unitLabel(row.unit),display(row.observed),"Live",quality[row.quality]||row.quality]) {
       line.insertCell().textContent=value;
     }
   }
@@ -89,10 +93,11 @@ function latest(channels) {
 function choices(data) {
   const selected=el("channel").value;
   const options=data.channels.map(row=>new Option(labels[row.register]||row.label,row.register));
-  if(!options.some(option=>option.value==="100")) options.unshift(new Option("Облучённость","100"));
+  if(!options.some(option=>option.value==="100")) options.unshift(new Option(labels[100],"100"));
   for(const [channel,kind,aggregation,seconds,unit] of data.archive) {
     if(kind==="statistics" && aggregation==="Avg" && seconds===600 && data.channels.some(row=>row.archive===channel)) continue;
-    options.push(new Option([channel,kind==="source"?"первичные":aggregation,seconds?seconds+" с":"",unit].filter(Boolean).join(" · "),
+    const label=channel==="Solar Sensor;solar_irradiance"?labels[100]:channel;
+    options.push(new Option([label,kind==="source"?"первичные":aggregation,seconds?seconds+" с":"",unitLabel(unit)].filter(Boolean).join(" · "),
       JSON.stringify({channel,kind,aggregation,seconds,register:""})));
   }
   el("channel").replaceChildren(...options);
@@ -147,11 +152,26 @@ function setup(data) {
       ctx.textAlign="left"; ctx.fillText((minPower+fraction*(maxPower-minPower)).toFixed(1),right+4,level);
     }
   }
-  for(const fraction of [0,.5,1]) {
-    const date=new Date(from+fraction*(to-from)+18000000-(fraction===1?1:0));
-    const label=data.from===data.to?(fraction===1?"24:00":pad(date.getUTCHours())+":00"):isoDay(date);
-    ctx.textAlign=fraction===0?"left":fraction===1?"right":"center";
-    ctx.fillText(label,left+fraction*(right-left),height-7);
+  if(data.from===data.to) {
+    const hourWidth=(right-left)/24;
+    const minSpacing=ctx.measureText("00:00").width+8;
+    const labelStep=[1,2,3,4,6,12,24].find(step=>step*hourWidth>=minSpacing)||24;
+    ctx.textAlign="center";
+    ctx.strokeStyle="#829187";
+    ctx.beginPath();
+    for(let hour=0;hour<=24;hour++) {
+      const px=left+hour*hourWidth, labelled=hour%labelStep===0;
+      ctx.moveTo(px,bottom);
+      ctx.lineTo(px,bottom+(labelled?6:3));
+      if(labelled) ctx.fillText(pad(hour)+":00",px,height-7);
+    }
+    ctx.stroke();
+  } else {
+    for(const fraction of [0,.5,1]) {
+      const date=new Date(from+fraction*(to-from)+18000000-(fraction===1?1:0));
+      ctx.textAlign=fraction===0?"left":fraction===1?"right":"center";
+      ctx.fillText(isoDay(date),left+fraction*(right-left),height-7);
+    }
   }
   for(const group of groups) {
     ctx.strokeStyle=group.color; ctx.fillStyle=group.color; ctx.lineWidth=1.5; ctx.beginPath();
@@ -182,8 +202,8 @@ function describe() {
   const rows=geometry.byStamp.get(active)||[];
   const date=new Date(active+18000000).toISOString().slice(0,19).replace("T"," ");
   el("point").textContent=date+" UTC+5"+(rows.length?"\n"+rows.map(([group,row])=>
-    sources[group.key]+(row.aggregation?" "+row.aggregation:"")+" · "+fmt(row.value)+
-    (row.value==null?"":" "+(row.unit||"кВт"))+(row.observed?" · замер "+display(row.observed):"")+
+    sources[group.key]+(row.aggregation?" "+row.aggregation:"")+" · "+fmt(row.value,row.unit)+
+    (row.value==null?"":" "+(unitLabel(row.unit)||"кВт"))+(row.observed?" · замер "+display(row.observed):"")+
     (row.quality==="scale_unverified"?" · масштаб не подтверждён":"")).join("\n"):" · Нет данных");
 }
 function indicator() {
@@ -227,7 +247,7 @@ async function refresh() {
     if(mine!==version) return;
     if(!response.ok) throw new Error(data.error);
     el("from").value=data.from;el("to").value=data.to;
-    el("range").textContent=data.from+" — "+data.to+" · "+(data.unit||"");
+    el("range").textContent=[data.from+" — "+data.to,"UTC+5",unitLabel(data.unit)].filter(Boolean).join(" · ");
     const coverage=data.coverage;
     if(coverage.without_samples!==null) {
       el("range").textContent+=" · только статистика: "+coverage.statistics_only+" · только Live: "+

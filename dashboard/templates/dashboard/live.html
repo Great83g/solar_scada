@@ -60,7 +60,7 @@ summary { cursor:pointer; color:var(--muted); }
 <div class="kpi-grid" aria-label="Показатели JezSolar">
 <div class="kpi featured"><p class="kpi-label">Активная мощность</p><div class="kpi-number"><span id="power" class="value">—</span><span class="unit">кВт</span></div></div>
 <div class="kpi"><p class="kpi-label">Выработка за день замера</p><div class="kpi-number"><span id="energy" class="value">—</span><span class="unit">кВт·ч</span></div></div>
-<div class="kpi"><p class="kpi-label">Облучённость</p><div class="kpi-number"><span id="irradiance" class="value">—</span><span class="unit">Вт/м²</span></div></div>
+<div class="kpi"><p class="kpi-label">Солнечная иррадиация</p><div class="kpi-number"><span id="irradiance" class="value">—</span><span class="unit">Вт/м²</span></div></div>
 <div class="kpi"><p class="kpi-label">Температура воздуха</p><div class="kpi-number"><span id="air-temperature" class="value">—</span><span class="unit">°C</span></div></div>
 </div>
 <div class="analytics-grid">
@@ -531,16 +531,17 @@ async function refreshMeteoCard() {
       : "Нет данных";
     for(const [id,address] of [["irradiance",100],["air-temperature",124]]) {
       const value=channels.find(channel=>channel.register===address)?.value;
-      el(id).textContent=fmt(value,1);
+      el(id).textContent=fmt(value,3);
       el(id).title=el("meteo-stamp").textContent;
     }
     summary.replaceChildren();
-    for(const [address,label] of [[100,"Облучённость"],[124,"Воздух"],[122,"Панели"],[130,"Ветер"]]) {
+    const units={"W/m²":"Вт/м²","m/s":"м/с"};
+    for(const [address,label] of [[100,"Солнечная иррадиация"],[124,"Воздух"],[122,"Панели"],[130,"Ветер"]]) {
       const value=channels.find(item=>item.register===address);
       const block=document.createElement("div"), name=document.createElement("dt"), reading=document.createElement("dd");
       block.className="weather-row";
       name.textContent=label;
-      reading.textContent=value?.value==null?"Нет данных":fmt(value.value,1)+" "+value.unit;
+      reading.textContent=value?.value==null?"Нет данных":fmt(value.value,3)+" "+(units[value.unit]||value.unit);
       block.append(name,reading);
       summary.append(block);
     }
