@@ -1,0 +1,14 @@
+[Unit]
+Description=Read JezSolar Ammonit Meteo-40 live channels into PostgreSQL
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=scada
+WorkingDirectory=/opt/solar_scada/app
+Environment=DJANGO_SETTINGS_MODULE=config.settings
+ExecStart=/opt/solar_scada/venv/bin/python -B -u /opt/solar_scada/jezsolar/meteo/current/collector.py
+TimeoutStartSec=60
+NoNewPrivileges=yes
+UMask=0077

@@ -7,6 +7,7 @@ on:
       - 'tools/jezsolar_archive.py'
       - 'tests/jezsolar_archive_smoke.py'
       - 'tests/jezsolar_history_browser.py'
+      - 'tests/jezsolar_meteo_smoke.py'
       - 'deploy/jezsolar/**'
       - '.github/workflows/jezsolar-archive.yml'
 permissions:
@@ -34,6 +35,8 @@ jobs:
           python-version: '3.10'
       - run: python -m pip install 'Django>=5.2,<5.3' 'psycopg[binary]>=3.2,<4'
       - run: bash -n deploy/jezsolar/install.sh && python tests/jezsolar_archive_smoke.py
+      - name: Verify weather register decoding and PostgreSQL retries
+        run: bash -n deploy/jezsolar/meteo/install.sh && python tests/jezsolar_meteo_smoke.py --postgres
       - name: Check dashboard date selection in Chrome
         run: |
           python -m pip install playwright
