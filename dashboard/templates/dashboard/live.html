@@ -5,31 +5,30 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JezSolar · Мониторинг СЭС</title>
 <style>
-:root {color-scheme:dark;--bg:#09131e;--panel:#101f2d;--line:#2a4052;--muted:#a4b6c5;--white:#eff6fb;--green:#69e9b0;--amber:#ffd58a}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--white);font:15px/1.45 Arial,sans-serif;font-variant-numeric:tabular-nums}
-header{border-bottom:1px solid var(--line)}header>div,main{max-width:1300px;margin:auto;padding:16px 32px}
-header>div,.toolbar,.row,.chart-head,.footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
-.brand{font-size:19px;letter-spacing:.04em;font-weight:bold}.brand span{color:var(--green)}
-main{padding-top:28px;padding-bottom:35px}h1,h2,p{margin:0}h1{font-size:clamp(27px,4vw,45px);letter-spacing:-.04em}h2{font-size:19px}
-.muted,label,th,.unit,.footer{color:var(--muted)}.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:20px;padding:7px 12px}
-.pill:before{content:"";width:8px;height:8px;border-radius:100%;background:currentColor}.good{color:var(--green)}.warning{color:var(--amber)}
-.metrics{display:grid;grid-template-columns:1.2fr 1.1fr .9fr;gap:14px;margin:22px 0 16px}
-.card,section{border:1px solid var(--line);border-radius:12px;background:var(--panel)}
-.card{padding:18px 22px}.value{font-size:clamp(27px,3vw,44px);line-height:1.3;letter-spacing:-.035em;font-weight:650}.unit{font-size:16px;margin-left:5px}
-section{padding:18px 22px;margin:14px 0}input,button{font:inherit;background:#162b3d;color:var(--white);border:1px solid #456176;border-radius:6px;padding:6px 10px}
-button{cursor:pointer}button:hover,button:focus,input:focus{border-color:var(--green)}button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--green)}
-.chart{width:100%;height:208px;display:block;margin:12px 0 0}.chart text{fill:var(--muted);font:12px Arial,sans-serif}
-.periods{display:inline-flex;gap:3px;border:1px solid var(--line);padding:3px;border-radius:8px}
-.periods button{border:0;background:transparent;color:var(--muted)}.periods button[aria-pressed=true]{background:#25493f;color:#a4f7c9}
-.history-meta{display:flex;align-items:baseline;justify-content:space-between;gap:6px 20px;flex-wrap:wrap;margin-top:10px}.history-kwh{font-size:17px}
-.empty{color:var(--muted);padding:30px 0;text-align:center}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:11px 9px;text-align:right;border-bottom:1px solid var(--line)}
-th:first-child,td:first-child{text-align:left}th{font-size:13px;font-weight:500}tbody tr:last-child td{border-bottom:0}.device{font-weight:600}
-details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summary{cursor:pointer;color:var(--muted);width:fit-content}.archive{max-height:250px}
-.footer{font-size:13px;margin-top:15px}#error{padding:10px 0;color:var(--amber)}[hidden]{display:none!important}
-@media(max-width:700px){header>div,main{padding-left:14px;padding-right:14px}.metrics{gap:8px;grid-template-columns:1fr 1fr}.card:last-child{grid-column:1/-1}.card,section{padding:13px}.chart{height:176px}.row{gap:8px}th,td{padding:9px 6px}}
+.pill { display:inline-flex; align-items:center; gap:7px; border:1px solid var(--line); border-radius:20px; background:var(--white); padding:6px 10px; }
+.pill::before { content:""; width:8px; height:8px; border-radius:50%; background:currentColor; }
+.chart { width:100%; height:clamp(205px,23vw,340px); display:block; margin-top:8px; }
+.chart text { fill:var(--muted); font:12px "Segoe UI", Arial, sans-serif; }
+.periods { display:inline-flex; flex-wrap:wrap; gap:3px; background:#f4f5f0; border-radius:8px; padding:3px; }
+.periods button { border-color:transparent; background:transparent; color:var(--muted); }
+.periods button[aria-pressed=true] { background:white; color:var(--green); border-color:var(--line); font-weight:600; }
+.history-meta { display:flex; align-items:baseline; justify-content:space-between; gap:6px 18px; flex-wrap:wrap; margin-top:10px; }
+.empty { color:var(--muted); padding:26px 0; text-align:center; }
+details { border-top:1px solid var(--line); margin-top:10px; padding-top:10px; }
+summary { cursor:pointer; color:var(--muted); }
+.archive { max-height:250px; }
+#error { margin:8px 0; color:var(--amber); }
+.solar-scene { overflow:hidden; background:#f3f6ef; border-radius:8px; margin:12px 0; }
+.solar-scene svg { width:100%; height:auto; max-height:156px; display:block; }
+.weather-values { margin:8px 0; }
+.weather-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 9px; border-bottom:1px solid var(--line); padding:9px 0; }
+.weather-row dt { color:var(--muted); }
+.weather-row dd { margin:0; font-weight:600; }
+@media (max-width:540px) { .solar-scene { display:none; } .chart { height:195px; } }
+
 .history-controls,.dates{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.history-controls{margin-top:12px}
 .history-controls .periods:last-child{margin-left:auto}.chart-wrap{position:relative}.chart{touch-action:pan-y}
-.chart-tooltip{position:absolute;top:4px;pointer-events:none;z-index:1;padding:8px 10px;border:1px solid #456176;border-radius:6px;background:#09131e;color:var(--white);white-space:pre-line;font-size:13px}
+.chart-tooltip{position:absolute;top:4px;pointer-events:none;z-index:1;padding:8px 10px;border:1px solid #cfdbce;border-radius:7px;background:white;color:var(--ink);box-shadow:0 3px 12px #23362f18;white-space:pre-line;font-size:13px}
 #history-error{margin-top:8px}button:disabled{opacity:.55;cursor:default}
 </style>
 {% include 'dashboard/navigation_style.html' %}
@@ -37,26 +36,19 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 <body data-api="{% url 'dashboard:data' %}" data-export="{% url 'dashboard:export_history' %}">
 {% include 'dashboard/navigation.html' %}
 <main>
-<div class="toolbar"><div><h1>JezSolar</h1><p class="muted">Солнечная электростанция · 1,2 МВт</p></div>
+<div class="page-heading"><div><h1>JezSolar · 1,2 МВт</h1><p>Солнечная электростанция</p></div>
 <span id="status" class="pill" role="status">Загрузка</span></div>
 <div id="error" role="alert" hidden></div>
-<div class="metrics">
-<div class="card"><div class="muted">Активная мощность</div><span id="power" class="value good">—</span><span class="unit">кВт</span></div>
-<div class="card"><div class="muted">Выработка за день замера</div><span id="energy" class="value">—</span><span class="unit">кВт·ч</span></div>
-<div class="card"><div class="muted">Инверторы в последнем опросе</div><span id="count" class="value">—</span><span class="unit">из 6</span></div>
+<div class="kpi-grid" aria-label="Показатели JezSolar">
+<div class="kpi featured"><p class="kpi-label">Активная мощность</p><div class="kpi-number"><span id="power" class="value">—</span><span class="unit">кВт</span></div></div>
+<div class="kpi"><p class="kpi-label">Выработка за день замера</p><div class="kpi-number"><span id="energy" class="value">—</span><span class="unit">кВт·ч</span></div></div>
+<div class="kpi"><p class="kpi-label">Облучённость</p><div class="kpi-number"><span id="irradiance" class="value">—</span><span class="unit">Вт/м²</span></div></div>
+<div class="kpi"><p class="kpi-label">Температура воздуха</p><div class="kpi-number"><span id="air-temperature" class="value">—</span><span class="unit">°C</span></div></div>
 </div>
-<section>
-<div class="toolbar"><h2>Метеостанция</h2><span id="meteo-stamp" class="muted">Нет данных</span>
-<a class="station-link" href="{% url 'dashboard:meteo' %}">Открыть метеостанцию</a></div>
-<div class="row" id="meteo-summary" data-api="{% url 'dashboard:meteo_latest' %}"></div>
-</section>
-<section>
-<div class="toolbar"><h2>Последний опрос</h2><span class="muted" id="latest">—</span></div>
-<div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
-</section>
-<section>
-<div class="chart-head">
-<h2>История мощности</h2><button type="button" id="export" disabled>Скачать Excel</button>
+<div class="analytics-grid">
+<section class="panel chart-panel">
+<div class="chart-head panel-heading">
+<h2>История мощности</h2><button type="button" id="export" class="primary-button" disabled>Скачать Excel</button>
 </div>
 <div class="history-controls">
 <div class="periods" role="group" aria-label="Режим просмотра">
@@ -82,6 +74,18 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 </div>
 <p class="empty" id="empty">Загрузка истории…</p>
 <details id="history-details"><summary>Показания по интервалам</summary><div class="scroll archive"><table><thead><tr><th>Дата и время станции</th><th>Источник</th><th>Инверторы</th><th>Мощность, кВт</th></tr></thead><tbody id="history"></tbody></table></div></details>
+</section>
+<section class="panel weather-panel">
+<div class="panel-heading"><h2>Условия на станции</h2></div>
+<p id="meteo-stamp" class="muted">Нет данных</p>
+<div class="solar-scene" aria-hidden="true"><svg viewBox="0 0 320 150"><defs><linearGradient id="land" x2="0" y2="1"><stop stop-color="#e5eddd"/><stop offset="1" stop-color="#f3f6ef"/></linearGradient></defs><circle cx="256" cy="31" r="19" fill="#e7ef9c"/><path d="M0 96Q70 55 165 87T320 75V150H0Z" fill="url(#land)"/><path d="M0 124Q122 86 320 110" fill="none" stroke="#d5e0cd"/><g stroke="#648575" stroke-width="2"><path d="M56 113v12m80-21v14m48-35v14m80-21v14"/></g><g fill="#254f40" stroke="#8cab97" stroke-width="1.5"><path d="m41 75 86-10 31 35-93 14Z"/><path d="m168 48 78-6 29 34-85 10Z"/></g><g stroke="#819e89" stroke-width="1"><path d="m69 72 25 38m4-41 27 36M53 87l87-11m-76 23 88-12m40-41 26 36m1-38 27 36m-75-20 81-7m-71 19 83-8"/></g><path d="m0 143 320-19" stroke="#dae4d3"/></svg></div>
+<dl class="weather-values" id="meteo-summary" data-api="{% url 'dashboard:meteo_latest' %}"></dl>
+<a class="station-link" href="{% url 'dashboard:meteo' %}">Открыть метеостанцию</a>
+</section>
+</div>
+<section class="panel">
+<div class="panel-heading"><h2>Последний опрос инверторов</h2><p class="muted"><span id="latest">—</span> · <span id="count">—</span> из 6</p></div>
+<div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
 </section>
 <div class="footer"><span>Местное время станции</span><span>Обновление экрана каждые 30 секунд</span></div>
 <noscript>Для отображения показаний включите JavaScript.</noscript>
@@ -211,7 +215,7 @@ function draw(records) {
   const x=index=>left+index/span*(right-left);
   const y=value=>bottom-(value-low)/(high-low)*(bottom-top);
   for(const value of [low,(low+high)/2,high]) {
-    chart.append(svg("line",{x1:left,x2:right,y1:y(value),y2:y(value),stroke:"#304658"}));
+    chart.append(svg("line",{x1:left,x2:right,y1:y(value),y2:y(value),stroke:"#dce4d9"}));
     chart.append(svg("text",{x:left-5,y:y(value)+4,"text-anchor":"end"},fmt(value,Number.isInteger(value)?0:1)));
   }
   if(sameDay) {
@@ -231,10 +235,10 @@ function draw(records) {
     if(!continuous && (index===records.length-1 || records[index+1].kw==null)) segments.push("h0.1");
     continuous=true;
   });
-  chart.append(svg("path",{d:segments.join(""),fill:"none",stroke:"#69e9b0","stroke-width":1.6,"stroke-linecap":"round"}));
+  chart.append(svg("path",{d:segments.join(""),fill:"none",stroke:"#3e704e","stroke-width":1.6,"stroke-linecap":"round"}));
   const marker=svg("g",{visibility:"hidden","pointer-events":"none"});
-  const guide=svg("line",{y1:top,y2:bottom,stroke:"#a4b6c5","stroke-dasharray":"3 3"});
-  const dot=svg("circle",{r:5,fill:"#69e9b0",stroke:"#09131e","stroke-width":2});
+  const guide=svg("line",{y1:top,y2:bottom,stroke:"#718477","stroke-dasharray":"3 3"});
+  const dot=svg("circle",{r:5,fill:"#3e704e",stroke:"#ffffff","stroke-width":2});
   marker.append(guide,dot); chart.append(marker);
   chartGeometry={x,y,marker,guide,dot,width,left,right,span};
   if(previous!=null) showPoint(previous);
@@ -382,15 +386,27 @@ async function refreshMeteoCard() {
     el("meteo-stamp").textContent=stamp
       ? stamp.slice(0,19).replace("T"," ")+(Date.now()-Date.parse(stamp)>900000?" · данные устарели":"")
       : "Нет данных";
+    for(const [id,address] of [["irradiance",100],["air-temperature",124]]) {
+      const value=channels.find(channel=>channel.register===address)?.value;
+      el(id).textContent=fmt(value,1);
+      el(id).title=el("meteo-stamp").textContent;
+    }
     summary.replaceChildren();
     for(const [address,label] of [[100,"Облучённость"],[124,"Воздух"],[122,"Панели"],[130,"Ветер"]]) {
       const value=channels.find(item=>item.register===address);
-      const block=document.createElement("p");
-      block.textContent=label+" · "+(value?.value==null?"Нет данных":fmt(value.value,1)+" "+value.unit);
+      const block=document.createElement("div"), name=document.createElement("dt"), reading=document.createElement("dd");
+      block.className="weather-row";
+      name.textContent=label;
+      reading.textContent=value?.value==null?"Нет данных":fmt(value.value,1)+" "+value.unit;
+      block.append(name,reading);
       summary.append(block);
     }
   } catch {
     summary.replaceChildren();
+    for(const id of ["irradiance","air-temperature"]) {
+      el(id).textContent="—";
+      el(id).title="Нет данных";
+    }
     el("meteo-stamp").textContent="Нет данных";
   }
 }

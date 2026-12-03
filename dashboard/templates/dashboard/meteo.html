@@ -4,40 +4,38 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Метеостанция JezSolar</title>
-<style>
-:root{color-scheme:dark;font:16px/1.5 system-ui;background:#09131e;color:#eff6fb}
-*{box-sizing:border-box}body{margin:0}main{max-width:1280px;padding:20px;margin:auto}h1,h2,p{margin:0}
-section{background:#101f2d;border:1px solid #2a4052;border-radius:12px;padding:16px;margin:16px 0}
-.row,.cards{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-.cards>div{flex:1;min-width:145px;padding:12px;background:#162b3d;border-radius:8px}
-.cards strong{display:block;font-size:23px}small,.muted,th{color:#a4b6c5}
-button,input,select{background:#162b3d;color:inherit;border:1px solid #456176;border-radius:6px;padding:6px;font:inherit;max-width:100%}
-button{cursor:pointer}button:disabled{opacity:.5}select{min-width:0}
-.scroll{overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{text-align:left;padding:7px;border-bottom:1px solid #2a4052}
-canvas{width:100%;height:250px;display:block;touch-action:pan-y}
-.plot{position:relative}#indicator{position:absolute;top:18px;bottom:29px;width:1px;background:#dbe7ef;pointer-events:none}
-output{white-space:pre-line;display:block;min-height:3em}.green{color:#69e9b0}.blue{color:#8cc9ff}.amber{color:#ffd58a}
-[hidden]{display:none!important}.range{margin:8px 0}
-</style>
 {% include 'dashboard/navigation_style.html' %}
+<style>
+.meteo-panel { margin:16px 0; }
+.cards { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.cards strong { display:block; margin-top:5px; }
+.range { margin:8px 0; }
+.history-form { justify-content:flex-start; }
+canvas { width:100%; height:clamp(204px,24vw,340px); display:block; touch-action:pan-y; }
+.plot { position:relative; }
+#indicator { position:absolute; top:18px; bottom:29px; width:1px; background:#718477; pointer-events:none; }
+output { white-space:pre-line; display:block; min-height:3em; }
+@media(max-width:1000px) { .cards { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media(max-width:620px) { .cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+</style>
 </head>
 <body data-api="{% url 'dashboard:meteo_history' %}" data-latest="{% url 'dashboard:meteo_latest' %}" data-export="{% url 'dashboard:meteo_export' %}">
 {% include 'dashboard/navigation.html' %}
 <main>
-<h1>Метеостанция JezSolar</h1><p class="muted">Ammonit Meteo‑40 · D222152</p>
-<section>
-<div class="row"><h2>Последний опрос</h2><span id="stamp" class="muted">Нет данных</span></div>
-<div class="cards" id="cards"></div>
+<div class="page-heading"><div><h1>Метеостанция JezSolar</h1><p>Ammonit Meteo‑40 · D222152</p></div></div>
+<section class="panel meteo-panel">
+<div class="panel-heading"><h2>Последний опрос</h2><span id="stamp" class="muted">Нет данных</span></div>
+<div class="cards kpi-grid" id="cards"></div>
 </section>
-<section>
+<section class="panel meteo-panel">
 <h2>История измерений</h2>
-<div class="row range">
+<div class="row range history-form">
 <label for="channel">Показатель</label><select id="channel"><option value="100">Облучённость</option></select>
 <label for="mode">Период</label><select id="mode"><option value="day">Один день</option><option value="range">Диапазон</option></select>
 <label for="from">С</label><input type="date" id="from"><span id="end-date" hidden><label for="to">По</label> <input type="date" id="to"></span>
-<button type="button" id="export" disabled>Скачать Excel</button>
+<button type="button" id="export" class="primary-button" disabled>Скачать Excel</button>
 </div>
-<div class="row">
+<div class="row history-form">
 <button type="button" data-months="0">Сегодня</button>
 <button type="button" data-months="1">1 месяц</button>
 <button type="button" data-months="2">2 месяца</button>
@@ -49,7 +47,7 @@ output{white-space:pre-line;display:block;min-height:3em}.green{color:#69e9b0}.b
 <div class="plot"><div id="indicator" hidden></div><canvas id="chart" tabindex="0" aria-label="График показателя. Стрелки влево и вправо выбирают интервал."></canvas></div>
 <output id="point" aria-live="polite">Выберите интервал на графике</output>
 </section>
-<section><h2>Все Live-каналы</h2>
+<section class="panel meteo-panel"><h2>Все Live-каналы</h2>
 <div class="scroll"><table>
 <thead><tr><th>Регистр</th><th>Канал</th><th>Значение</th><th>Единица</th><th>Фактическое время UTC+5</th><th>Источник</th><th>Качество</th></tr></thead>
 <tbody id="channels"></tbody>
@@ -73,6 +71,7 @@ function latest(channels) {
   const cards=Object.entries(labels).map(([register,label])=>{
     const row=channels.find(channel=>channel.register===Number(register));
     const node=document.createElement("div"), title=document.createElement("small"), value=document.createElement("strong");
+    node.className=register==="100"?"kpi featured":"kpi";
     title.textContent=label;
     value.textContent=fmt(row?.value)+(row?.value==null?"":" "+row.unit);
     node.append(title,value);
@@ -123,10 +122,10 @@ function setup(data) {
   const left=48, right=width-55, bottom=height-29, top=18;
   const x=stamp=>left+(stamp-from)/(to-from)*(right-left);
   const groups=[
-    {key:"statistics", color:"#69e9b0", rows:[]},
-    {key:"source", color:"#69e9b0", rows:[]},
-    {key:"live", color:"#ffd58a", rows:[]},
-    {key:"power", color:"#8cc9ff", rows:data.power},
+    {key:"statistics", color:"#3e704e", rows:[]},
+    {key:"source", color:"#3e704e", rows:[]},
+    {key:"live", color:"#a36828", rows:[]},
+    {key:"power", color:"#275e94", rows:data.power},
   ];
   const groupMap=new Map(groups.map(group=>[group.key,group.rows]));
   data.rows.forEach(row=>groupMap.get(row.source).push(row));
@@ -139,10 +138,10 @@ function setup(data) {
   };
   const [min,max]=bounds(data.rows), [minPower,maxPower]=bounds(data.power);
   const y=(value,lo,hi)=>bottom-(value-lo)/(hi-lo)*(bottom-top);
-  ctx.font="12px system-ui"; ctx.fillStyle="#a4b6c5";
+  ctx.font="12px system-ui"; ctx.fillStyle="#59685f";
   for(const fraction of [0,.5,1]) {
     const level=bottom-fraction*(bottom-top);
-    ctx.strokeStyle="#304658"; ctx.beginPath(); ctx.moveTo(left,level); ctx.lineTo(right,level); ctx.stroke();
+    ctx.strokeStyle="#dce4d9"; ctx.beginPath(); ctx.moveTo(left,level); ctx.lineTo(right,level); ctx.stroke();
     ctx.textAlign="right"; ctx.fillText((min+fraction*(max-min)).toFixed(1),left-4,level);
     if(data.power.length) {
       ctx.textAlign="left"; ctx.fillText((minPower+fraction*(maxPower-minPower)).toFixed(1),right+4,level);

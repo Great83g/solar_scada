@@ -1,6 +1,9 @@
-<nav class="station-nav" aria-label="Разделы панели">
-  <strong>Solar SCADA · Academ-ai</strong>
-  <a href="{% url 'dashboard:home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>Станция JezSolar</a>
-  <a href="{% url 'dashboard:meteo' %}"{% if request.resolver_match.url_name == 'meteo' %} aria-current="page"{% endif %}>Метеостанция</a>
-  <small>Время станции UTC+5</small>
-</nav>
+<aside class="sidebar">
+  <a class="brand" href="{% url 'dashboard:home' %}"><span class="brand-mark" aria-hidden="true">☼</span><span>SOLAR<span class="brand-sub">SCADA</span></span></a>
+  <div class="workspace"><strong>Academ-ai</strong><small>Солнечная энергетика</small></div>
+  <nav aria-label="Разделы панели">
+    <a class="nav-link" href="{% url 'dashboard:home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>Станция JezSolar</a>
+    <a class="nav-link" href="{% url 'dashboard:meteo' %}"{% if request.resolver_match.url_name == 'meteo' %} aria-current="page"{% endif %}>Метеостанция</a>
+  </nav>
+</aside>
+<header class="topbar"><span>Мониторинг / JezSolar</span><span>Время станции · UTC+5</span></header>
