@@ -11,13 +11,14 @@ from django.views.decorators.http import require_GET
 from . import live
 from .report import workbook
 
-MAIN = {
-    100: "Solar Sensor;solar_irradiance",
-    122: "PV_TEMP;temperature",
-    124: "Air Temperature RW;temperature",
-    126: "Air Humidity RAW;humidity",
-    130: "Wind Speed RAW;wind_speed",
-}
+MAIN_CHANNELS = (
+    (100, "Солнечная иррадиация", "Solar Sensor;solar_irradiance"),
+    (122, "Температура панелей", "PV_TEMP;temperature"),
+    (124, "Температура воздуха", "Air Temperature RW;temperature"),
+    (126, "Влажность воздуха", "Air Humidity RAW;humidity"),
+    (130, "Скорость ветра", "Wind Speed RAW;wind_speed"),
+)
+MAIN = {register: archive for register, _, archive in MAIN_CHANNELS}
 UNVERIFIED = {98, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120, 128}
 
 
@@ -43,7 +44,7 @@ def live_channels(cursor):
 @login_required(login_url="admin:login")
 @require_GET
 def overview(request):
-    return render(request, "dashboard/meteo.html")
+    return render(request, "dashboard/meteo.html", {"main_channels": MAIN_CHANNELS})
 
 
 @login_required(login_url="admin:login")

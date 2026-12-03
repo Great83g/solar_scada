@@ -30,7 +30,15 @@ output { white-space:pre-line; display:block; min-height:3em; }
 <section class="panel meteo-panel">
 <h2>История измерений</h2>
 <div class="row range history-form">
-<label for="channel">Показатель</label><select id="channel"><option value="100">Солнечная иррадиация</option></select>
+<label for="channel">Показатель</label><select id="channel">
+  <optgroup id="main-channels" label="Основные показатели">
+    {% for register, label, archive in main_channels %}
+    <option value="{{ register }}" data-archive="{{ archive }}">{{ label }}</option>
+    {% endfor %}
+  </optgroup>
+  <optgroup id="logger-channels" label="Другие каналы регистратора" hidden></optgroup>
+  <optgroup id="archive-channels" label="Архивные ряды" hidden></optgroup>
+</select>
 <label for="mode">Период</label><select id="mode"><option value="day">Один день</option><option value="range">Диапазон</option></select>
 <label for="from">С</label><input type="date" id="from"><span id="end-date" hidden><label for="to">По</label> <input type="date" id="to"></span>
 <button type="button" id="export" class="primary-button" disabled>Скачать Excel</button>
@@ -57,7 +65,9 @@ output { white-space:pre-line; display:block; min-height:3em; }
 <script>
 "use strict";
 const el=id=>document.getElementById(id), settings=document.body.dataset;
-const labels={100:"Солнечная иррадиация",122:"Температура панелей",124:"Температура воздуха",126:"Влажность",130:"Ветер"};
+const mainChannels=Array.from(el("main-channels").children);
+const labels=new Map(mainChannels.map(option=>[Number(option.value),option.text]));
+const archiveLabels=new Map(mainChannels.map(option=>[option.dataset.archive,option.text]));
 const quality={reported:"Получено",scale_unverified:"Исходное число · масштаб не подтверждён",missing:"Нет данных",invalid:"Недостоверно",unavailable:"Недоступно",unmapped:"Не настроен"};
 const sources={live:"Live · мгновенное",statistics:"Архив · статистика",source:"Архив · первичные измерения",power:"Мощность станции"};
 const pad=value=>String(value).padStart(2,"0");
@@ -71,11 +81,12 @@ let today="", history=null, geometry=null, active=null, version=0, excel=null;
 function latest(channels) {
   const observed=channels[0]?.observed;
   el("stamp").textContent=observed?display(observed)+(Date.now()-Date.parse(observed)>900000?" · данные устарели":""):"Нет данных";
-  const cards=Object.entries(labels).map(([register,label])=>{
-    const row=channels.find(channel=>channel.register===Number(register));
+  const cards=mainChannels.map(option=>{
+    const register=Number(option.value);
+    const row=channels.find(channel=>channel.register===register);
     const node=document.createElement("div"), title=document.createElement("small"), value=document.createElement("strong");
-    node.className=register==="100"?"kpi featured":"kpi";
-    title.textContent=label;
+    node.className=register===100?"kpi featured":"kpi";
+    title.textContent=option.text;
     value.textContent=fmt(row?.value)+(row?.value==null?"":" "+unitLabel(row.unit));
     node.append(title,value);
     return node;
@@ -84,24 +95,29 @@ function latest(channels) {
   el("channels").replaceChildren();
   for(const row of channels) {
     const line=el("channels").insertRow();
-    const label=row.register===100?labels[100]:row.label;
+    const label=labels.get(row.register)||row.label;
     for(const value of [row.register,label,fmt(row.value,row.unit),unitLabel(row.unit),display(row.observed),"Live",quality[row.quality]||row.quality]) {
       line.insertCell().textContent=value;
     }
   }
 }
 function choices(data) {
-  const selected=el("channel").value;
-  const options=data.channels.map(row=>new Option(labels[row.register]||row.label,row.register));
-  if(!options.some(option=>option.value==="100")) options.unshift(new Option(labels[100],"100"));
+  const select=el("channel"), selected=select.selectedOptions[0];
+  const logger=data.channels.filter(row=>!labels.has(row.register)).map(row=>new Option(row.label,row.register));
+  const archive=[];
   for(const [channel,kind,aggregation,seconds,unit] of data.archive) {
-    if(kind==="statistics" && aggregation==="Avg" && seconds===600 && data.channels.some(row=>row.archive===channel)) continue;
-    const label=channel==="Solar Sensor;solar_irradiance"?labels[100]:channel;
-    options.push(new Option([label,kind==="source"?"первичные":aggregation,seconds?seconds+" с":"",unitLabel(unit)].filter(Boolean).join(" · "),
+    if(kind==="statistics" && aggregation==="Avg" && seconds===600 && archiveLabels.has(channel)) continue;
+    const label=archiveLabels.get(channel)||channel;
+    archive.push(new Option([label,kind==="source"?"первичные":aggregation,seconds?seconds+" с":"",unitLabel(unit)].filter(Boolean).join(" · "),
       JSON.stringify({channel,kind,aggregation,seconds,register:""})));
   }
-  el("channel").replaceChildren(...options);
-  el("channel").value=selected;
+  for(const [id,options] of [["logger-channels",logger],["archive-channels",archive]]) {
+    const group=el(id);
+    if(selected?.parentElement===group && !options.some(option=>option.value===selected.value)) options.push(selected);
+    group.replaceChildren(...options);
+    group.hidden=options.length===0;
+  }
+  if(selected) select.value=selected.value;
 }
 function preset(months) {
   if(!today) return;
