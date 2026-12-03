@@ -1,10 +1,31 @@
 """Exercise history selection and export with a fixed station clock and sample responses."""
 import json
+import re
 from pathlib import Path
 from shutil import which
 from urllib.parse import parse_qsl, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+
+
+def check_hour_axis(page, last_slot):
+    chart = page.locator("#chart")
+    times = chart.locator("text").filter(has_text=re.compile(r"^\d\d:00$"))
+    expect(times).to_have_text([f"{hour:02d}:00" for hour in range(25)])
+    chart.scroll_into_view_if_needed()
+    for label, expected in [("10:00", "10:00"), ("11:00", "11:00"), ("24:00", last_slot)]:
+        box = chart.get_by_text(label, exact=True).bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] - 10)
+        expect(page.locator("#chart-tooltip")).to_contain_text(expected)
+
+    page.set_viewport_size({"width": 360, "height": 760})
+    expect(times.first).to_have_text("00:00")
+    expect(times.last).to_have_text("24:00")
+    expect(times).not_to_have_count(25)
+    boxes = [label.bounding_box() for label in times.all()]
+    assert all(a["x"] + a["width"] < b["x"] for a, b in zip(boxes, boxes[1:]))
+    page.set_viewport_size({"width": 1280, "height": 760})
+    expect(times).to_have_count(25)
 
 
 def check_history(browser):
@@ -24,10 +45,18 @@ def check_history(browser):
             params = dict(parse_qsl(url.query))
             requests.append(params)
             first, last = params.get("from", today), params.get("to", today)
+            interval = int(params["interval"])
+            history = [
+                {"date": first, "time": f"{minute // 60:02d}:{minute % 60:02d}",
+                 "count": 6, "kw": minute, "source": "archive"}
+                for minute in range(0, 1440, interval)
+            ]
+            if last != first:
+                history.append(dict(history[-1], date=last))
             route.fulfill(json={
                 "today": today, "date_from": first, "date_to": last,
-                "interval_minutes": int(params["interval"]), "devices": [], "count": 0,
-                "energy_hours": 0, "energy_expected_hours": 24, "history": [],
+                "interval_minutes": interval, "devices": [], "count": 0,
+                "energy_hours": 0, "energy_expected_hours": 24, "history": history,
             })
         else:
             route.fulfill(body=html, content_type="text/html")
@@ -54,7 +83,10 @@ def check_history(browser):
     expect(page.locator("#to")).to_be_hidden()
     page.locator("#from").fill("2026-11-01")
     selected("2026-11-01")
+    check_hour_axis(page, "23:00")
     page.locator("#ten").click()
+    selected("2026-11-01")
+    check_hour_axis(page, "23:50")
     today = "2026-12-04"
     with page.expect_response("**/data/**"):
         page.clock.fast_forward(30000)
@@ -68,6 +100,7 @@ def check_history(browser):
     page.locator("#range").click()
     page.locator("#to").fill("2026-11-30")
     selected("2026-11-01", "2026-11-30")
+    expect(page.locator("#chart").get_by_text("30.11.2026", exact=True)).to_be_visible()
     page.locator("#day").click()
     selected("2026-11-01")
     for button, first in [("month", "2026-11-05"), ("two-months", "2026-10-05"),

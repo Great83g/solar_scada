@@ -174,6 +174,19 @@ function showPoint(index) {
   tooltip.hidden=false;
   tooltip.style.left=Math.max(0,Math.min(width-tooltip.offsetWidth,position+9))+"px";
 }
+function drawHourAxis(chart, left, right, bottom, labelY) {
+  const hourWidth = (right - left) / 24;
+  const labelStep = [1, 2, 3, 4, 6, 12].find(step => step * hourWidth >= 34) || 24;
+  for (let hour = 0; hour <= 24; hour++) {
+    const px = left + hour * hourWidth;
+    const labelled = hour % labelStep === 0;
+    chart.append(svg("line", {x1:px, x2:px, y1:bottom, y2:bottom+(labelled ? 6 : 3), stroke:"#456176"}));
+    if (labelled) {
+      const time = String(hour).padStart(2, "0") + ":00";
+      chart.append(svg("text", {x:px, y:labelY, "text-anchor":"middle"}, time));
+    }
+  }
+}
 function draw(records) {
   const chart=el("chart"), wrap=el("chart-wrap"), empty=el("empty");
   const previous=selectedPoint;
@@ -181,21 +194,27 @@ function draw(records) {
   wrap.hidden=!records.length; empty.hidden=!!records.length;
   if(!records.length) return;
   const width=chart.clientWidth, height=chart.clientHeight || 208;
-  const left=42, right=width-10, top=14, bottom=height-36;
+  const sameDay=records[0].date===records.at(-1).date;
+  const left=42, right=width-(sameDay ? 20 : 10), top=14, bottom=height-36;
   chart.setAttribute("viewBox","0 0 "+width+" "+height);
   const numeric=records.filter(record=>record.kw!=null).map(record=>Number(record.kw));
   const low=Math.min(0,...numeric), high=Math.max(1,...numeric);
-  const x=index=>left+index/Math.max(1,records.length-1)*(right-left);
+  // The API supplies every slot from midnight, including empty slots for gaps.
+  // In day view the right edge is the end of the day, one step past its last slot.
+  const span=sameDay ? 24*60/intervalMinutes : Math.max(1,records.length-1);
+  const x=index=>left+index/span*(right-left);
   const y=value=>bottom-(value-low)/(high-low)*(bottom-top);
   for(const value of [low,(low+high)/2,high]) {
     chart.append(svg("line",{x1:left,x2:right,y1:y(value),y2:y(value),stroke:"#304658"}));
     chart.append(svg("text",{x:left-5,y:y(value)+4,"text-anchor":"end"},fmt(value,Number.isInteger(value)?0:1)));
   }
-  const sameDay=records[0].date===records.at(-1).date;
-  for(const position of [0,.5,1]) {
-    const index=Math.round(position*(records.length-1)), point=records[index];
-    const label=sameDay?point.time:localDate(point.date);
-    chart.append(svg("text",{x:x(index),y:height-10,"text-anchor":position===0?"start":position===1?"end":"middle"},label));
+  if(sameDay) {
+    drawHourAxis(chart,left,right,bottom,height-10);
+  } else {
+    for(const position of [0,.5,1]) {
+      const index=Math.round(position*(records.length-1)), point=records[index];
+      chart.append(svg("text",{x:x(index),y:height-10,"text-anchor":position===0?"start":position===1?"end":"middle"},localDate(point.date)));
+    }
   }
   const segments=[];
   let continuous=false;
@@ -211,14 +230,14 @@ function draw(records) {
   const guide=svg("line",{y1:top,y2:bottom,stroke:"#a4b6c5","stroke-dasharray":"3 3"});
   const dot=svg("circle",{r:5,fill:"#69e9b0",stroke:"#09131e","stroke-width":2});
   marker.append(guide,dot); chart.append(marker);
-  chartGeometry={x,y,marker,guide,dot,width,left,right};
+  chartGeometry={x,y,marker,guide,dot,width,left,right,span};
   if(previous!=null) showPoint(previous);
 }
 function selectPointer(event) {
   if(!chartGeometry) return;
-  const {left,right}=chartGeometry;
+  const {left,right,span}=chartGeometry;
   const x=event.clientX-el("chart").getBoundingClientRect().left;
-  showPoint(Math.round((x-left)/(right-left)*(series.length-1)));
+  showPoint(Math.round((x-left)/(right-left)*span));
 }
 el("chart").addEventListener("pointermove",event=>{if(event.pointerType==="mouse") selectPointer(event);});
 el("chart").addEventListener("pointerdown",selectPointer);
