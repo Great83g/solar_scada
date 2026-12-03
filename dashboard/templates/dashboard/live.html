@@ -53,10 +53,15 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 <h2>История мощности</h2><button type="button" id="export" disabled>Скачать Excel</button>
 </div>
 <div class="history-controls">
-<div class="dates"><label for="from">С</label><input id="from" type="date" required>
-<label for="to">По</label><input id="to" type="date" required></div>
+<div class="periods" role="group" aria-label="Режим просмотра">
+<button id="day" type="button" aria-pressed="true">День</button>
+<button id="range" type="button" aria-pressed="false">Период</button>
+</div>
+<div class="dates"><label id="from-label" for="from">Дата</label><input id="from" type="date" required>
+<label id="to-label" for="to" hidden>По</label><input id="to" type="date" hidden></div>
+<button id="today" type="button">Сегодня</button>
 <div class="periods" role="group" aria-label="Быстрый выбор периода">
-<button id="today" type="button">День</button><button id="month" type="button">1 месяц</button>
+<button id="month" type="button">1 месяц</button>
 <button id="two-months" type="button">2 месяца</button><button id="three-months" type="button">3 месяца</button>
 </div>
 <div class="periods" role="group" aria-label="Шаг графика">
@@ -82,27 +87,29 @@ const fmt = (v, n) => v == null ? "—" : Number(v).toLocaleString("ru-RU", {min
 const historyPreferencesKey = "jezsolar.history";
 let intervalMinutes = 10, revision = 0, series = [], stationToday = "", reportUrl = null;
 let chartGeometry = null, selectedPoint = null, followToday = true;
+let dayMode = true;
+function setDayMode(single) {
+  dayMode = single;
+  el("day").setAttribute("aria-pressed", single);
+  el("range").setAttribute("aria-pressed", !single);
+  el("from-label").textContent = single ? "Дата" : "С";
+  el("to-label").hidden = el("to").hidden = single;
+  el("to").required = !single;
+}
 function updateIntervalButtons() {
   el("ten").setAttribute("aria-pressed",intervalMinutes===10);
   el("hour").setAttribute("aria-pressed",intervalMinutes===60);
 }
 try {
   const saved = JSON.parse(localStorage.getItem(historyPreferencesKey));
-  if (saved) {
-    el("from").value = saved.from || saved.date || "";
-    el("to").value = saved.to || saved.date || "";
-    followToday = saved.followToday ?? !(el("from").value || el("to").value);
-    if (saved.interval === 60) intervalMinutes = 60;
-  }
+  if (saved?.interval === 60) intervalMinutes = 60;
 } catch {
   // Browser storage can be disabled.
 }
 updateIntervalButtons();
-function saveHistoryPreferences() {
+function saveInterval() {
   try {
-    localStorage.setItem(historyPreferencesKey, JSON.stringify({
-      from:el("from").value, to:el("to").value, interval:intervalMinutes, followToday,
-    }));
+    localStorage.setItem(historyPreferencesKey, JSON.stringify({interval:intervalMinutes}));
   } catch {
     // Keep the selection in the current tab.
   }
@@ -113,21 +120,20 @@ const isoDay = day => day.toISOString().slice(0,10);
 function preset(months) {
   if (!stationToday) return;
   const first = dateObject(stationToday);
-  if (months) {
-    const day = first.getUTCDate();
-    const lastOfCurrentMonth = new Date(first);
-    lastOfCurrentMonth.setUTCMonth(first.getUTCMonth()+1,0);
-    first.setUTCDate(1);
-    if(day===lastOfCurrentMonth.getUTCDate()) {
-      first.setUTCMonth(first.getUTCMonth()-months+1);
-    } else {
-      first.setUTCMonth(first.getUTCMonth()-months);
-      const lastOfStartMonth = new Date(first);
-      lastOfStartMonth.setUTCMonth(first.getUTCMonth()+1,0);
-      first.setUTCDate(Math.min(day,lastOfStartMonth.getUTCDate())+1);
-    }
+  const day = first.getUTCDate();
+  const lastOfCurrentMonth = new Date(first);
+  lastOfCurrentMonth.setUTCMonth(first.getUTCMonth()+1,0);
+  first.setUTCDate(1);
+  if(day===lastOfCurrentMonth.getUTCDate()) {
+    first.setUTCMonth(first.getUTCMonth()-months+1);
+  } else {
+    first.setUTCMonth(first.getUTCMonth()-months);
+    const lastOfStartMonth = new Date(first);
+    lastOfStartMonth.setUTCMonth(first.getUTCMonth()+1,0);
+    first.setUTCDate(Math.min(day,lastOfStartMonth.getUTCDate())+1);
   }
-  followToday=months===0;
+  setDayMode(false);
+  followToday=false;
   el("from").value=isoDay(first);
   el("to").value=stationToday;
   changeSelection();
@@ -241,7 +247,8 @@ function render(data) {
     el("from").value=data.date_from;
     el("to").value=data.date_to;
   }
-  el("selected-dates").textContent=localDate(data.date_from)+" — "+localDate(data.date_to);
+  el("selected-dates").textContent=data.date_from===data.date_to
+    ? localDate(data.date_from) : localDate(data.date_from)+" — "+localDate(data.date_to);
   el("latest").textContent=data.latest || "Нет замеров";
   el("power").textContent=fmt(data.power,3); el("energy").textContent=fmt(data.energy,2);
   el("count").textContent=data.count;
@@ -265,11 +272,11 @@ async function refresh() {
   const mine=++revision;
   try {
     const url=new URL(document.body.dataset.api,location.href);
-    const from=el("from").value, to=el("to").value;
+    const from=el("from").value, to=dayMode ? from : el("to").value;
     if(!followToday) {
       if(!from || !to || from>to || (dateObject(to)-dateObject(from))/86400000>=93) {
         el("history-error").hidden=false;
-        el("history-error").textContent="Укажите период от 1 до 93 дней.";
+        el("history-error").textContent=dayMode ? "Выберите дату." : "Укажите период от 1 до 93 дней.";
         return;
       }
       url.searchParams.set("from",from);
@@ -295,7 +302,6 @@ async function refresh() {
   }
 }
 function changeSelection() {
-  saveHistoryPreferences();
   hidePoint();
   el("export").disabled=true;
   el("selected-dates").textContent="";
@@ -308,11 +314,31 @@ for (const [id,minutes] of [["ten",10],["hour",60]]) {
   el(id).addEventListener("click",()=>{
     if(intervalMinutes===minutes) return;
     intervalMinutes=minutes;
+    saveInterval();
     updateIntervalButtons();
     changeSelection();
   });
 }
-for(const [id,months] of [["today",0],["month",1],["two-months",2],["three-months",3]]) {
+el("day").addEventListener("click",()=>{
+  if (dayMode) return;
+  setDayMode(true);
+  followToday = !el("from").value;
+  changeSelection();
+});
+el("range").addEventListener("click",()=>{
+  if (!dayMode) return;
+  setDayMode(false);
+  el("to").value = el("from").value;
+  followToday = !el("from").value;
+  changeSelection();
+});
+el("today").addEventListener("click",()=>{
+  setDayMode(true);
+  followToday = true;
+  el("from").value = el("to").value = stationToday;
+  changeSelection();
+});
+for(const [id,months] of [["month",1],["two-months",2],["three-months",3]]) {
   el(id).addEventListener("click",()=>preset(months));
 }
 for(const id of ["from","to"]) el(id).addEventListener("change",()=>{
