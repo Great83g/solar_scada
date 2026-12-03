@@ -1,0 +1,23 @@
+address,measurement,unit,encoding
+98,"Air Temperature, Temperature R1C2_1",°C,float32
+100,"Solar Sensor, Global Irradiance",W/m²,float32
+102,"PV_Temperature, Other Evaluation R1C1_1",°C,float32
+104,"Air Humidity, Other Evaluation R1C3_1",%,float32
+106,"Air Pressure, Other Evaluation R1C4_1",hPa,float32
+108,"Dew Point, Other Evaluation R1C5_1",°C,float32
+110,"Dew Point, Other Evaluation R1C5_2",°C,float32
+112,"Wind Speed, Other Evaluation R1C6_1",m/s,float32
+114,"Wind Direction, Other Evaluation R1C7_1",°,float32
+116,"Irradiance, Other Evaluation R1C8_1",W/m²,float32
+118,"Wind Direction RAW, Wind Direction",°,float32
+120,"Dew Point RAW, Dew Point",°C,float32
+122,"PV_TEMP, Temperature",°C,float32
+124,"Air Temperature RW, Temperature",°C,float32
+126,"Air Humidity RAW, Humidity",%,float32
+128,"Air Pressure RAW, Air Pressure",hPa,float32
+130,"Wind Speed RAW, Wind Speed",m/s,float32
+132,A1,V,float32
+134,Int. Voltage,V,float32
+136,Int. Current,mA,float32
+138,Int. Temperature,°C,float32
+140,Switches,bitmask,uint16

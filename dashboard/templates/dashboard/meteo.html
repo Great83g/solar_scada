@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Метеостанция JezSolar</title>
+{% include 'dashboard/navigation_style.html' %}
+<style>
+.meteo-panel { margin:16px 0; }
+.cards { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.cards strong { display:block; margin-top:5px; }
+.range { margin:8px 0; }
+.history-form { justify-content:flex-start; }
+canvas { width:100%; height:clamp(204px,24vw,340px); display:block; touch-action:pan-y; }
+.plot { position:relative; }
+#indicator { position:absolute; top:18px; bottom:29px; width:1px; background:#718477; pointer-events:none; }
+output { white-space:pre-line; display:block; min-height:3em; }
+@media(max-width:1000px) { .cards { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media(max-width:620px) { .cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+</style>
+</head>
+<body data-api="{% url 'dashboard:meteo_history' %}" data-latest="{% url 'dashboard:meteo_latest' %}" data-export="{% url 'dashboard:meteo_export' %}">
+{% include 'dashboard/navigation.html' %}
+<main>
+<div class="page-heading"><div><h1>Метеостанция JezSolar</h1><p>Ammonit Meteo‑40 · D222152</p></div></div>
+<section class="panel meteo-panel">
+<div class="panel-heading"><h2>Последний опрос</h2><span id="stamp" class="muted">Нет данных</span></div>
+<div class="cards kpi-grid" id="cards"></div>
+</section>
+<section class="panel meteo-panel">
+<h2>История измерений</h2>
+<div class="row range history-form">
+<label for="channel">Показатель</label><select id="channel">
+  <optgroup id="main-channels" label="Основные показатели">
+    {% for register, label, archive in main_channels %}
+    <option value="{{ register }}" data-archive="{{ archive }}">{{ label }}</option>
+    {% endfor %}
+  </optgroup>
+  <optgroup id="logger-channels" label="Другие каналы регистратора" hidden></optgroup>
+  <optgroup id="archive-channels" label="Архивные ряды" hidden></optgroup>
+</select>
+<label for="mode">Период</label><select id="mode"><option value="day">Один день</option><option value="range">Диапазон</option></select>
+<label for="from">С</label><input type="date" id="from"><span id="end-date" hidden><label for="to">По</label> <input type="date" id="to"></span>
+<button type="button" id="export" class="primary-button" disabled>Скачать Excel</button>
+</div>
+<div class="row history-form">
+<button type="button" data-months="0">Сегодня</button>
+<button type="button" data-months="1">1 месяц</button>
+<button type="button" data-months="2">2 месяца</button>
+<button type="button" data-months="3">3 месяца</button>
+</div>
+<p id="range" class="range muted"></p>
+<p id="error" class="amber" role="alert"></p>
+<div id="legend" class="row"></div>
+<div class="plot"><div id="indicator" hidden></div><canvas id="chart" tabindex="0" aria-label="График показателя. Стрелки влево и вправо выбирают интервал."></canvas></div>
+<output id="point" aria-live="polite">Выберите интервал на графике</output>
+</section>
+<section class="panel meteo-panel"><h2>Все Live-каналы</h2>
+<div class="scroll"><table>
+<thead><tr><th>Регистр</th><th>Канал</th><th>Значение</th><th>Единица</th><th>Фактическое время UTC+5</th><th>Источник</th><th>Качество</th></tr></thead>
+<tbody id="channels"></tbody>
+</table></div>
+</section>
+</main>
+<script>
+"use strict";
+const el=id=>document.getElementById(id), settings=document.body.dataset;
+const mainChannels=Array.from(el("main-channels").children);
+const labels=new Map(mainChannels.map(option=>[Number(option.value),option.text]));
+const archiveLabels=new Map(mainChannels.map(option=>[option.dataset.archive,option.text]));
+const quality={reported:"Получено",scale_unverified:"Исходное число · масштаб не подтверждён",missing:"Нет данных",invalid:"Недостоверно",unavailable:"Недоступно",unmapped:"Не настроен"};
+const sources={live:"Live · мгновенное",statistics:"Архив · статистика",source:"Архив · первичные измерения",power:"Мощность станции"};
+const pad=value=>String(value).padStart(2,"0");
+const isoDay=date=>date.toISOString().slice(0,10);
+const display=value=>value?value.slice(0,19).replace("T"," "):"—";
+const numberFormat=new Intl.NumberFormat("ru-RU",{minimumFractionDigits:3,maximumFractionDigits:3});
+const fmt=(value,unit)=>value==null?"Нет данных":unit==="bitmask"?String(value):numberFormat.format(value);
+const units={"W/m²":"Вт/м²","W/m2":"Вт/м²","m/s":"м/с"};
+const unitLabel=unit=>units[unit]||unit||"";
+let today="", history=null, geometry=null, active=null, version=0, excel=null;
+function latest(channels) {
+  const observed=channels[0]?.observed;
+  el("stamp").textContent=observed?display(observed)+(Date.now()-Date.parse(observed)>900000?" · данные устарели":""):"Нет данных";
+  const cards=mainChannels.map(option=>{
+    const register=Number(option.value);
+    const row=channels.find(channel=>channel.register===register);
+    const node=document.createElement("div"), title=document.createElement("small"), value=document.createElement("strong");
+    node.className=register===100?"kpi featured":"kpi";
+    title.textContent=option.text;
+    value.textContent=fmt(row?.value)+(row?.value==null?"":" "+unitLabel(row.unit));
+    node.append(title,value);
+    return node;
+  });
+  el("cards").replaceChildren(...cards);
+  el("channels").replaceChildren();
+  for(const row of channels) {
+    const line=el("channels").insertRow();
+    const label=labels.get(row.register)||row.label;
+    for(const value of [row.register,label,fmt(row.value,row.unit),unitLabel(row.unit),display(row.observed),"Live",quality[row.quality]||row.quality]) {
+      line.insertCell().textContent=value;
+    }
+  }
+}
+function choices(data) {
+  const select=el("channel"), selected=select.selectedOptions[0];
+  const logger=data.channels.filter(row=>!labels.has(row.register)).map(row=>new Option(row.label,row.register));
+  const archive=[];
+  for(const [channel,kind,aggregation,seconds,unit] of data.archive) {
+    if(kind==="statistics" && aggregation==="Avg" && seconds===600 && archiveLabels.has(channel)) continue;
+    const label=archiveLabels.get(channel)||channel;
+    archive.push(new Option([label,kind==="source"?"первичные":aggregation,seconds?seconds+" с":"",unitLabel(unit)].filter(Boolean).join(" · "),
+      JSON.stringify({channel,kind,aggregation,seconds,register:""})));
+  }
+  for(const [id,options] of [["logger-channels",logger],["archive-channels",archive]]) {
+    const group=el(id);
+    if(selected?.parentElement===group && !options.some(option=>option.value===selected.value)) options.push(selected);
+    group.replaceChildren(...options);
+    group.hidden=options.length===0;
+  }
+  if(selected) select.value=selected.value;
+}
+function preset(months) {
+  if(!today) return;
+  const date=new Date(today+"T00:00:00Z");
+  if(months) {
+    const day=date.getUTCDate();
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth()-months);
+    const last=new Date(date);
+    last.setUTCMonth(last.getUTCMonth()+1,0);
+    date.setUTCDate(Math.min(day,last.getUTCDate())+1);
+  }
+  el("mode").value=months?"range":"day";
+  el("end-date").hidden=!months;
+  el("from").value=isoDay(date); el("to").value=today;
+  refresh();
+}
+function setup(data) {
+  const from=Date.parse(data.from+"T00:00:00+05:00"), to=Date.parse(data.to+"T00:00:00+05:00")+86400000;
+  const graph=el("chart"), width=graph.clientWidth, height=graph.clientHeight, scale=window.devicePixelRatio||1;
+  graph.width=width*scale; graph.height=height*scale;
+  const ctx=graph.getContext("2d"); ctx.scale(scale,scale);
+  const left=48, right=width-55, bottom=height-29, top=18;
+  const x=stamp=>left+(stamp-from)/(to-from)*(right-left);
+  const groups=[
+    {key:"statistics", color:"#3e704e", rows:[]},
+    {key:"source", color:"#3e704e", rows:[]},
+    {key:"live", color:"#a36828", rows:[]},
+    {key:"power", color:"#275e94", rows:data.power},
+  ];
+  const groupMap=new Map(groups.map(group=>[group.key,group.rows]));
+  data.rows.forEach(row=>groupMap.get(row.source).push(row));
+  const bounds=rows=>{
+    let min=0,max=1;
+    for(const row of rows) if(row.value!=null && row.quality!=="scale_unverified") {
+      min=Math.min(min,Number(row.value)); max=Math.max(max,Number(row.value));
+    }
+    return [min,max];
+  };
+  const [min,max]=bounds(data.rows), [minPower,maxPower]=bounds(data.power);
+  const y=(value,lo,hi)=>bottom-(value-lo)/(hi-lo)*(bottom-top);
+  ctx.font="12px system-ui"; ctx.fillStyle="#59685f";
+  for(const fraction of [0,.5,1]) {
+    const level=bottom-fraction*(bottom-top);
+    ctx.strokeStyle="#dce4d9"; ctx.beginPath(); ctx.moveTo(left,level); ctx.lineTo(right,level); ctx.stroke();
+    ctx.textAlign="right"; ctx.fillText((min+fraction*(max-min)).toFixed(1),left-4,level);
+    if(data.power.length) {
+      ctx.textAlign="left"; ctx.fillText((minPower+fraction*(maxPower-minPower)).toFixed(1),right+4,level);
+    }
+  }
+  if(data.from===data.to) {
+    const hourWidth=(right-left)/24;
+    const minSpacing=ctx.measureText("00:00").width+8;
+    const labelStep=[1,2,3,4,6,12,24].find(step=>step*hourWidth>=minSpacing)||24;
+    ctx.textAlign="center";
+    ctx.strokeStyle="#829187";
+    ctx.beginPath();
+    for(let hour=0;hour<=24;hour++) {
+      const px=left+hour*hourWidth, labelled=hour%labelStep===0;
+      ctx.moveTo(px,bottom);
+      ctx.lineTo(px,bottom+(labelled?6:3));
+      if(labelled) ctx.fillText(pad(hour)+":00",px,height-7);
+    }
+    ctx.stroke();
+  } else {
+    for(const fraction of [0,.5,1]) {
+      const date=new Date(from+fraction*(to-from)+18000000-(fraction===1?1:0));
+      ctx.textAlign=fraction===0?"left":fraction===1?"right":"center";
+      ctx.fillText(isoDay(date),left+fraction*(right-left),height-7);
+    }
+  }
+  for(const group of groups) {
+    ctx.strokeStyle=group.color; ctx.fillStyle=group.color; ctx.lineWidth=1.5; ctx.beginPath();
+    const isPower=group.key==="power";
+    const step=(group.key==="statistics"?data.seconds:group.key==="source"?0:600)*1000;
+    let previous=null;
+    for(const row of group.rows) {
+      if(row.value==null || row.quality==="scale_unverified") {previous=null;continue;}
+      const stamp=Date.parse(row.slot);
+      const px=x(stamp), py=y(Number(row.value),...(isPower?[minPower,maxPower]:[min,max]));
+      if(previous!=null && step>0 && stamp-previous===step) ctx.lineTo(px,py);
+      else {ctx.moveTo(px,py);ctx.fillRect(px-1,py-1,2,2);}
+      previous=stamp;
+    }
+    ctx.stroke();
+  }
+  const byStamp=new Map();
+  for(const group of groups) for(const row of group.rows) {
+    const stamp=Date.parse(row.slot);
+    if(!byStamp.has(stamp)) byStamp.set(stamp,[]);
+    byStamp.get(stamp).push([group,row]);
+  }
+  geometry={left,right,from,to,x,byStamp,times:[...byStamp.keys()].sort((a,b)=>a-b)};
+  if(active!=null) indicator();
+}
+function describe() {
+  if(!geometry || active==null) return;
+  const rows=geometry.byStamp.get(active)||[];
+  const date=new Date(active+18000000).toISOString().slice(0,19).replace("T"," ");
+  el("point").textContent=date+" UTC+5"+(rows.length?"\n"+rows.map(([group,row])=>
+    sources[group.key]+(row.aggregation?" "+row.aggregation:"")+" · "+fmt(row.value,row.unit)+
+    (row.value==null?"":" "+(unitLabel(row.unit)||"кВт"))+(row.observed?" · замер "+display(row.observed):"")+
+    (row.quality==="scale_unverified"?" · масштаб не подтверждён":"")).join("\n"):" · Нет данных");
+}
+function indicator() {
+  const marker=el("indicator");
+  marker.hidden=false;
+  marker.style.left=geometry.x(active)+"px";
+  describe();
+}
+function pointer(event) {
+  if(!geometry) return;
+  const {left,right,from,to,times}=geometry;
+  const px=event.clientX-el("chart").getBoundingClientRect().left;
+  const raw=from+(px-left)/(right-left)*(to-from);
+  let nearest=Math.max(from,Math.min(to-600000,from+Math.round((raw-from)/600000)*600000));
+  if(history.seconds!==600) {
+    let left=0,right=times.length;
+    while(left<right) {
+      const middle=(left+right)>>>1;
+      if(times[middle]<raw) left=middle+1; else right=middle;
+    }
+    for(const candidate of [times[left-1],times[left]]) {
+      if(candidate!==undefined && Math.abs(candidate-raw)<Math.abs(nearest-raw)) nearest=candidate;
+    }
+  }
+  active=nearest;
+  indicator();
+}
+async function refresh() {
+  const mine=++version;
+  el("export").disabled=true;
+  el("error").textContent="";
+  try {
+    const selected=el("channel").value;
+    const query=new URLSearchParams(selected.startsWith("{")?JSON.parse(selected):{register:selected||"100"});
+    if(el("from").value || el("to").value) {
+      query.set("from",el("from").value);
+      query.set("to",el("mode").value==="day"?el("from").value:el("to").value);
+    }
+    const response=await fetch(settings.api+"?"+query,{cache:"no-store"});
+    const data=await response.json();
+    if(mine!==version) return;
+    if(!response.ok) throw new Error(data.error);
+    el("from").value=data.from;el("to").value=data.to;
+    el("range").textContent=[data.from+" — "+data.to,"UTC+5",unitLabel(data.unit)].filter(Boolean).join(" · ");
+    const coverage=data.coverage;
+    if(coverage.without_samples!==null) {
+      el("range").textContent+=" · только статистика: "+coverage.statistics_only+" · только Live: "+
+        coverage.live_only+" · оба: "+coverage.both+" · без записей: "+coverage.without_samples;
+    }
+    history=data;active=null;el("indicator").hidden=true;
+    choices(data);
+    latest(data.channels);
+    el("legend").textContent="";
+    for(const [key,name] of [["green","Архив · Avg / выбранная статистика / первичные"],["amber","Live · мгновенное"],["blue","Мощность · кВт (правая шкала)"]]) {
+      if(key==="blue" && !data.power.length) continue;
+      const label=document.createElement("span");label.className=key;label.textContent=name;el("legend").append(label);
+    }
+    el("point").textContent=data.rows.length?"Выберите интервал на графике":"За выбранный период нет данных";
+    setup(data);
+    excel=settings.export+"?"+query;
+    el("export").disabled=false;
+  } catch(error) {
+    if(mine!==version) return;
+    history=null; geometry=null;el("indicator").hidden=true;
+    el("chart").width=el("chart").width;
+    el("range").textContent="";el("point").textContent="";
+    el("error").textContent=error.message||"Метеоданные временно недоступны.";
+  }
+}
+async function refreshLatest() {
+  try {
+    const response=await fetch(settings.latest,{cache:"no-store"});
+    const data=await response.json();
+    today=data.today;latest(data.channels);
+  } catch {
+    latest([]);
+  }
+}
+el("chart").addEventListener("pointermove",event=>{if(event.pointerType==="mouse") pointer(event);});
+el("chart").addEventListener("pointerdown",pointer);
+el("chart").addEventListener("keydown",event=>{
+  if(!geometry || !["ArrowLeft","ArrowRight"].includes(event.key)) return;
+  event.preventDefault();
+  active=Math.max(geometry.from,Math.min(geometry.to-600000,
+    active==null?geometry.from:active+(event.key==="ArrowLeft"?-600000:600000)));
+  indicator();
+});
+window.addEventListener("resize",()=>{if(history) setup(history);});
+document.querySelectorAll("[data-months]").forEach(button=>button.addEventListener("click",()=>preset(Number(button.dataset.months))));
+el("mode").addEventListener("change",()=>{
+  el("end-date").hidden=el("mode").value==="day";
+  refresh();
+});
+["channel","from","to"].forEach(id=>el(id).addEventListener("change",refresh));
+el("export").addEventListener("click",()=>{if(excel) location.href=excel;});
+refreshLatest();refresh();setInterval(refreshLatest,30000);
+</script>
+</body>
+</html>

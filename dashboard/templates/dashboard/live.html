@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JezSolar · Мониторинг СЭС</title>
+<style>
+.pill { display:inline-flex; align-items:center; gap:7px; border:1px solid var(--line); border-radius:20px; background:var(--white); padding:6px 10px; }
+.pill::before { content:""; width:8px; height:8px; border-radius:50%; background:currentColor; }
+.chart { width:100%; height:clamp(205px,23vw,340px); display:block; margin-top:8px; }
+.chart text { fill:var(--muted); font:12px "Segoe UI", Arial, sans-serif; }
+.periods { display:inline-flex; flex-wrap:wrap; gap:3px; background:#f4f5f0; border-radius:8px; padding:3px; }
+.periods button { border-color:transparent; background:transparent; color:var(--muted); }
+.periods button[aria-pressed=true] { background:white; color:var(--green); border-color:var(--line); font-weight:600; }
+.history-meta { display:flex; align-items:baseline; justify-content:space-between; gap:6px 18px; flex-wrap:wrap; margin-top:10px; }
+.empty { color:var(--muted); padding:26px 0; text-align:center; }
+details { border-top:1px solid var(--line); margin-top:10px; padding-top:10px; }
+summary { cursor:pointer; color:var(--muted); }
+.archive { max-height:250px; }
+#error { margin:8px 0; color:var(--amber); }
+.solar-scene { overflow:hidden; background:#f3f6ef; border-radius:8px; margin:12px 0; }
+.solar-scene svg { width:100%; height:auto; max-height:156px; display:block; }
+.weather-values { margin:8px 0; }
+.weather-row { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 9px; border-bottom:1px solid var(--line); padding:9px 0; }
+.weather-row dt { color:var(--muted); }
+.weather-row dd { margin:0; font-weight:600; }
+@media (max-width:540px) { .solar-scene { display:none; } .chart { height:195px; } }
+
+.history-controls,.dates{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.history-controls{margin-top:12px}
+.history-controls .periods:last-child{margin-left:auto}.chart-wrap{position:relative}.chart{touch-action:pan-y}
+.chart-tooltip{position:absolute;top:4px;pointer-events:none;z-index:1;padding:8px 10px;border:1px solid #cfdbce;border-radius:7px;background:white;color:var(--ink);box-shadow:0 3px 12px #23362f18;white-space:pre-line;font-size:13px}
+#history-error{margin-top:8px}button:disabled{opacity:.55;cursor:default}
+.equipment-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr)); gap:10px; margin:10px 0 18px; }
+.equipment-card { display:flex; flex-direction:column; align-items:flex-start; min-width:0; text-align:left; padding:12px; background:#f8faf5; border:1px solid #d5ded3; border-radius:7px; overflow-wrap:anywhere; }
+.equipment-card strong,.equipment-card span,.equipment-card time { display:block; }
+.equipment-photo { display:block; width:80px; max-width:100%; height:56px; object-fit:contain; object-position:left center; margin:6px 0; }
+.equipment-model { color:var(--muted); font-size:11px; }
+.source-card { background:#edf3e7; }
+.source-card p { margin-top:8px; }
+.source-card time, .source-card #smartlogger-poll { display:block; margin-top:4px; font-weight:600; }
+@media (min-width:1440px) { .equipment-grid { grid-template-columns:repeat(8,minmax(0,1fr)); } }
+@media (max-width:420px) { .equipment-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.equipment-card .inverter-power { margin:5px 0; font-size:19px; font-weight:600; }
+.equipment-card .answer-time,.equipment-card .connection { font-size:12px; }
+.equipment-card .connection { margin-top:5px; }
+.inverter-dialog { width:min(760px,calc(100% - 24px)); max-height:calc(100% - 24px); padding:0; color:var(--ink); border:1px solid var(--line); border-radius:12px; }
+.inverter-dialog::backdrop { background:#23362f75; }
+.inverter-counters { display:flex; flex-wrap:wrap; gap:10px 24px; margin:10px 0; }
+.inverter-counters dd { margin:3px 0 0; font-size:21px; font-weight:600; }
+.inverter-dialog .chart { height:210px; }
+</style>
+{% include 'dashboard/navigation_style.html' %}
+</head>
+<body data-api="{% url 'dashboard:data' %}" data-export="{% url 'dashboard:export_history' %}">
+{% include 'dashboard/navigation.html' %}
+<main>
+<div class="page-heading"><div><h1>JezSolar · 1,2 МВт</h1><p>Солнечная электростанция</p></div>
+<span id="status" class="pill" role="status">Загрузка</span></div>
+<div id="error" role="alert" hidden></div>
+<div class="kpi-grid" aria-label="Показатели JezSolar">
+<div class="kpi featured"><p class="kpi-label">Активная мощность</p><div class="kpi-number"><span id="power" class="value">—</span><span class="unit">кВт</span></div></div>
+<div class="kpi"><p class="kpi-label">Выработка за день замера</p><div class="kpi-number"><span id="energy" class="value">—</span><span class="unit">кВт·ч</span></div></div>
+<div class="kpi"><p class="kpi-label">Солнечная иррадиация</p><div class="kpi-number"><span id="irradiance" class="value">—</span><span class="unit">Вт/м²</span></div></div>
+<div class="kpi"><p class="kpi-label">Температура воздуха</p><div class="kpi-number"><span id="air-temperature" class="value">—</span><span class="unit">°C</span></div></div>
+</div>
+<div class="analytics-grid">
+<section class="panel chart-panel">
+<div class="chart-head panel-heading">
+<h2>История мощности</h2><button type="button" id="export" class="primary-button" disabled>Скачать Excel</button>
+</div>
+<div class="history-controls">
+<div class="periods" role="group" aria-label="Режим просмотра">
+<button id="day" type="button" aria-pressed="true">День</button>
+<button id="range" type="button" aria-pressed="false">Период</button>
+</div>
+<div class="dates"><label id="from-label" for="from">Дата</label><input id="from" type="date" required>
+<label id="to-label" for="to" hidden>По</label><input id="to" type="date" hidden></div>
+<button id="today" type="button">Сегодня</button>
+<div class="periods" role="group" aria-label="Быстрый выбор периода">
+<button id="month" type="button">1 месяц</button>
+<button id="two-months" type="button">2 месяца</button><button id="three-months" type="button">3 месяца</button>
+</div>
+<div class="periods" role="group" aria-label="Шаг графика">
+<button id="ten" type="button" aria-pressed="true">10 минут</button><button id="hour" type="button" aria-pressed="false">1 час</button>
+</div>
+</div>
+<p id="history-error" class="warning" role="alert" hidden></p>
+<div class="history-meta"><div><p id="selected-dates"></p><p id="metric" class="muted">Активная мощность станции, кВт</p></div><p class="history-kwh"><span id="energy-label">Выработка за период</span> <strong id="history-energy">—</strong></p></div>
+<div class="chart-wrap" id="chart-wrap" hidden>
+<svg id="chart" class="chart" aria-label="История мощности. Стрелки влево и вправо выбирают интервал." role="img" tabindex="0"></svg>
+<output id="chart-tooltip" class="chart-tooltip" hidden></output>
+</div>
+<p class="empty" id="empty">Загрузка истории…</p>
+<details id="history-details"><summary>Показания по интервалам</summary><div class="scroll archive"><table><thead><tr><th>Дата и время станции</th><th>Источник</th><th>Инверторы</th><th>Мощность, кВт</th></tr></thead><tbody id="history"></tbody></table></div></details>
+</section>
+<section class="panel weather-panel">
+<div class="panel-heading"><h2>Условия на станции</h2></div>
+<p id="meteo-stamp" class="muted">Нет данных</p>
+<div class="solar-scene" aria-hidden="true"><svg viewBox="0 0 320 150"><defs><linearGradient id="land" x2="0" y2="1"><stop stop-color="#e5eddd"/><stop offset="1" stop-color="#f3f6ef"/></linearGradient></defs><circle cx="256" cy="31" r="19" fill="#e7ef9c"/><path d="M0 96Q70 55 165 87T320 75V150H0Z" fill="url(#land)"/><path d="M0 124Q122 86 320 110" fill="none" stroke="#d5e0cd"/><g stroke="#648575" stroke-width="2"><path d="M56 113v12m80-21v14m48-35v14m80-21v14"/></g><g fill="#254f40" stroke="#8cab97" stroke-width="1.5"><path d="m41 75 86-10 31 35-93 14Z"/><path d="m168 48 78-6 29 34-85 10Z"/></g><g stroke="#819e89" stroke-width="1"><path d="m69 72 25 38m4-41 27 36M53 87l87-11m-76 23 88-12m40-41 26 36m1-38 27 36m-75-20 81-7m-71 19 83-8"/></g><path d="m0 143 320-19" stroke="#dae4d3"/></svg></div>
+<dl class="weather-values" id="meteo-summary" data-api="{% url 'dashboard:meteo_latest' %}"></dl>
+<a class="station-link" href="{% url 'dashboard:meteo' %}">Открыть метеостанцию</a>
+</section>
+</div>
+<section class="panel">
+<div class="panel-heading"><h2>Состояние оборудования</h2><p class="muted">Ответили <strong id="count">—</strong> из 6 · <span id="latest">—</span></p></div>
+<div id="equipment" class="equipment-grid">
+{% for id, name, model in inverter_units %}
+<button type="button" class="equipment-card" data-unit="{{ id }}" data-url="{% url 'dashboard:inverter_day' id %}">
+<strong>{{ name }}</strong>
+{% if model %}
+<img class="equipment-photo" src="{% url 'dashboard:sun2000_photo' %}" width="80" height="56" alt="">
+<span class="equipment-model">Huawei {{ model }}</span>
+{% endif %}
+<span class="inverter-power">—</span>
+<span class="answer-time muted">Последний ответ: —</span><span class="connection warning">Нет свежих данных</span>
+</button>
+{% endfor %}
+<article class="equipment-card source-card">
+<strong>SmartLogger</strong>
+<img class="equipment-photo" src="{% url 'dashboard:smartlogger_photo' %}" width="80" height="56" alt="">
+<p class="muted">Последний опрос инверторов</p>
+<span id="smartlogger-poll">—</span>
+</article>
+<article class="equipment-card source-card">
+<strong>Ammonit</strong>
+<img class="equipment-photo" src="{% url 'dashboard:ammonit_photo' %}" width="80" height="56" alt="">
+<p class="muted">Последний опрос метеостанции</p>
+<time id="ammonit-poll">—</time>
+</article>
+</div>
+<div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
+</section>
+<div class="footer"><span>Местное время станции</span><span>Обновление экрана каждые 30 секунд</span></div>
+<noscript>Для отображения показаний включите JavaScript.</noscript>
+</main>
+<dialog id="inverter-dialog" class="inverter-dialog" aria-labelledby="inverter-title">
+<div class="panel">
+<div class="panel-heading"><h2 id="inverter-title">Инвертор</h2><form method="dialog"><button>Закрыть</button></form></div>
+<div class="dates"><label for="inverter-date">День</label><input type="date" id="inverter-date"></div>
+<dl class="inverter-counters">
+<div><dt class="muted">Выработка за сутки</dt><dd id="inverter-daily">—</dd></div>
+<div><dt class="muted">Общий счётчик</dt><dd id="inverter-total">—</dd></div>
+</dl>
+<p class="muted" id="inverter-observed"></p>
+<p id="inverter-status" role="status">Загрузка…</p>
+<svg id="inverter-chart" class="chart" role="img" aria-label="График мощности выбранного инвертора, кВт" hidden></svg>
+</div>
+</dialog>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const fmt = (v, n) => v == null ? "—" : Number(v).toLocaleString("ru-RU", {minimumFractionDigits:n, maximumFractionDigits:n});
+const historyPreferencesKey = "jezsolar.history";
+let intervalMinutes = 10, revision = 0, series = [], stationToday = "", reportUrl = null;
+let chartGeometry = null, selectedPoint = null, followToday = true;
+let dayMode = true;
+function setDayMode(single) {
+  dayMode = single;
+  el("day").setAttribute("aria-pressed", single);
+  el("range").setAttribute("aria-pressed", !single);
+  el("from-label").textContent = single ? "Дата" : "С";
+  el("to-label").hidden = el("to").hidden = single;
+  el("to").required = !single;
+}
+function updateIntervalButtons() {
+  el("ten").setAttribute("aria-pressed",intervalMinutes===10);
+  el("hour").setAttribute("aria-pressed",intervalMinutes===60);
+}
+try {
+  const saved = JSON.parse(localStorage.getItem(historyPreferencesKey));
+  if (saved?.interval === 60) intervalMinutes = 60;
+} catch {
+  // Browser storage can be disabled.
+}
+updateIntervalButtons();
+function saveInterval() {
+  try {
+    localStorage.setItem(historyPreferencesKey, JSON.stringify({interval:intervalMinutes}));
+  } catch {
+    // Keep the selection in the current tab.
+  }
+}
+const localDate = day => day.split("-").reverse().join(".");
+const dateObject = day => new Date(day+"T00:00:00Z");
+const isoDay = day => day.toISOString().slice(0,10);
+function preset(months) {
+  if (!stationToday) return;
+  const first = dateObject(stationToday);
+  const day = first.getUTCDate();
+  const lastOfCurrentMonth = new Date(first);
+  lastOfCurrentMonth.setUTCMonth(first.getUTCMonth()+1,0);
+  first.setUTCDate(1);
+  if(day===lastOfCurrentMonth.getUTCDate()) {
+    first.setUTCMonth(first.getUTCMonth()-months+1);
+  } else {
+    first.setUTCMonth(first.getUTCMonth()-months);
+    const lastOfStartMonth = new Date(first);
+    lastOfStartMonth.setUTCMonth(first.getUTCMonth()+1,0);
+    first.setUTCDate(Math.min(day,lastOfStartMonth.getUTCDate())+1);
+  }
+  setDayMode(false);
+  followToday=false;
+  el("from").value=isoDay(first);
+  el("to").value=stationToday;
+  changeSelection();
+}
+function row(parent, values) {
+  const tr = parent.insertRow();
+  values.forEach(value => { tr.insertCell().textContent = value; });
+}
+function status(label, style) {
+  el("status").textContent=label;
+  el("status").className="pill "+style;
+}
+function svg(tag, attributes, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
+  if (text!=null) node.textContent=text;
+  return node;
+}
+function hidePoint() {
+  selectedPoint=null;
+  if(chartGeometry) chartGeometry.marker.setAttribute("visibility","hidden");
+  el("chart-tooltip").hidden=true;
+}
+function showPoint(index) {
+  if(!chartGeometry || !series.length) return;
+  const {x,y,marker,guide,dot,width}=chartGeometry;
+  selectedPoint=Math.max(0,Math.min(series.length-1,index));
+  const point=series[selectedPoint], position=x(selectedPoint);
+  marker.setAttribute("visibility","visible");
+  guide.setAttribute("x1",position); guide.setAttribute("x2",position);
+  dot.setAttribute("visibility",point.kw==null?"hidden":"visible");
+  if(point.kw!=null) {
+    dot.setAttribute("cx",position); dot.setAttribute("cy",y(Number(point.kw)));
+  }
+  const tooltip=el("chart-tooltip");
+  const exact=point.kw==null?"Нет данных":String(point.kw).replace(".",",")+" кВт";
+  tooltip.textContent=localDate(point.date)+" · "+point.time+" (время станции)\n"+exact;
+  tooltip.hidden=false;
+  tooltip.style.left=Math.max(0,Math.min(width-tooltip.offsetWidth,position+9))+"px";
+}
+function drawHourAxis(chart, left, right, bottom, labelY) {
+  const hourWidth = (right - left) / 24;
+  const labelStep = [1, 2, 3, 4, 6, 12].find(step => step * hourWidth >= 34) || 24;
+  for (let hour = 0; hour <= 24; hour++) {
+    const px = left + hour * hourWidth;
+    const labelled = hour % labelStep === 0;
+    chart.append(svg("line", {x1:px, x2:px, y1:bottom, y2:bottom+(labelled ? 6 : 3), stroke:"#456176"}));
+    if (labelled) {
+      const time = String(hour).padStart(2, "0") + ":00";
+      chart.append(svg("text", {x:px, y:labelY, "text-anchor":"middle"}, time));
+    }
+  }
+}
+function draw(records) {
+  const chart=el("chart"), wrap=el("chart-wrap"), empty=el("empty");
+  const previous=selectedPoint;
+  chartGeometry=null; hidePoint(); chart.replaceChildren();
+  wrap.hidden=!records.length; empty.hidden=!!records.length;
+  if(!records.length) return;
+  const width=chart.clientWidth, height=chart.clientHeight || 208;
+  const sameDay=records[0].date===records.at(-1).date;
+  const left=42, right=width-(sameDay ? 20 : 10), top=14, bottom=height-36;
+  chart.setAttribute("viewBox","0 0 "+width+" "+height);
+  const numeric=records.filter(record=>record.kw!=null).map(record=>Number(record.kw));
+  const low=Math.min(0,...numeric), high=Math.max(1,...numeric);
+  // The API supplies every slot from midnight, including empty slots for gaps.
+  // In day view the right edge is the end of the day, one step past its last slot.
+  const span=sameDay ? 24*60/intervalMinutes : Math.max(1,records.length-1);
+  const x=index=>left+index/span*(right-left);
+  const y=value=>bottom-(value-low)/(high-low)*(bottom-top);
+  for(const value of [low,(low+high)/2,high]) {
+    chart.append(svg("line",{x1:left,x2:right,y1:y(value),y2:y(value),stroke:"#dce4d9"}));
+    chart.append(svg("text",{x:left-5,y:y(value)+4,"text-anchor":"end"},fmt(value,Number.isInteger(value)?0:1)));
+  }
+  if(sameDay) {
+    drawHourAxis(chart,left,right,bottom,height-10);
+  } else {
+    for(const position of [0,.5,1]) {
+      const index=Math.round(position*(records.length-1)), point=records[index];
+      chart.append(svg("text",{x:x(index),y:height-10,"text-anchor":position===0?"start":position===1?"end":"middle"},localDate(point.date)));
+    }
+  }
+  const segments=[];
+  let continuous=false;
+  records.forEach((point,index)=>{
+    if(point.kw==null) {continuous=false;return;}
+    const px=x(index).toFixed(2), py=y(Number(point.kw)).toFixed(2);
+    segments.push((continuous?"L":"M")+px+","+py);
+    if(!continuous && (index===records.length-1 || records[index+1].kw==null)) segments.push("h0.1");
+    continuous=true;
+  });
+  chart.append(svg("path",{d:segments.join(""),fill:"none",stroke:"#3e704e","stroke-width":1.6,"stroke-linecap":"round"}));
+  const marker=svg("g",{visibility:"hidden","pointer-events":"none"});
+  const guide=svg("line",{y1:top,y2:bottom,stroke:"#718477","stroke-dasharray":"3 3"});
+  const dot=svg("circle",{r:5,fill:"#3e704e",stroke:"#ffffff","stroke-width":2});
+  marker.append(guide,dot); chart.append(marker);
+  chartGeometry={x,y,marker,guide,dot,width,left,right,span};
+  if(previous!=null) showPoint(previous);
+}
+function selectPointer(event) {
+  if(!chartGeometry) return;
+  const {left,right,span}=chartGeometry;
+  const x=event.clientX-el("chart").getBoundingClientRect().left;
+  showPoint(Math.round((x-left)/(right-left)*span));
+}
+el("chart").addEventListener("pointermove",event=>{if(event.pointerType==="mouse") selectPointer(event);});
+el("chart").addEventListener("pointerdown",selectPointer);
+el("chart").addEventListener("pointerleave",event=>{if(event.pointerType==="mouse") hidePoint();});
+el("chart").addEventListener("blur",hidePoint);
+el("chart").addEventListener("keydown",event=>{
+  if(event.key==="Escape") hidePoint();
+  if(event.key!=="ArrowLeft" && event.key!=="ArrowRight") return;
+  event.preventDefault();
+  showPoint(selectedPoint==null?0:selectedPoint+(event.key==="ArrowLeft"?-1:1));
+});
+function renderHistoryTable() {
+  const body=el("history");
+  body.replaceChildren();
+  if(!el("history-details").open) return;
+  for(const record of [...series].reverse()) {
+    const source=({archive:"Архив",live:"Онлайн",logger:"Архив SmartLogger",mixed:"Онлайн и архив SmartLogger"})[record.source]||"—";
+    row(body,[localDate(record.date)+" "+record.time,source,record.count==null?"—":record.count+"/6",fmt(record.kw,3)]);
+  }
+}
+el("history-details").addEventListener("toggle",renderHistoryTable);
+function render(data) {
+  el("error").hidden=true;
+  stationToday=data.today;
+  if(followToday) {
+    el("from").value=data.date_from;
+    el("to").value=data.date_to;
+  }
+  el("selected-dates").textContent=data.date_from===data.date_to
+    ? localDate(data.date_from) : localDate(data.date_from)+" — "+localDate(data.date_to);
+  el("latest").textContent=data.latest || "Нет замеров";
+  el("power").textContent=fmt(data.power,3); el("energy").textContent=fmt(data.energy,2);
+  el("count").textContent=data.count;
+  if(!data.latest) status("Ожидаем первый опрос","warning");
+  else if(data.stale) status("Данные устарели","warning");
+  else if(data.count<6) status("Неполный опрос","warning");
+  else status("Свежие данные","good");
+  el("devices").replaceChildren();
+  data.devices.forEach(d=>row(el("devices"),[d.name,d.time||"—",fmt(d.kw,3),fmt(d.daily,2),fmt(d.total,2)]));
+  updateEquipment(data.devices);
+  el("smartlogger-poll").textContent=data.latest||"—";
+  el("metric").textContent=intervalMinutes===60 ? "Средняя мощность за час по счётчикам, кВт" : "Активная мощность, кВт · архив по двум замерам, онлайн по одному";
+  const complete=data.energy_hours===data.energy_expected_hours;
+  el("energy-label").textContent=complete?"Выработка за период":"Выработка за период · неполная ("+data.energy_hours+" из "+data.energy_expected_hours+" ч)";
+  el("energy-label").classList.toggle("warning",!complete);
+  el("history-energy").textContent=data.history_energy_kwh==null ? "—" : fmt(data.history_energy_kwh,2)+" кВт·ч";
+  series=data.history; draw(series); renderHistoryTable();
+  reportUrl=new URL(document.body.dataset.export,location.href);
+  reportUrl.search=new URLSearchParams({from:data.date_from,to:data.date_to,interval:data.interval_minutes});
+  el("export").disabled=false;
+}
+async function refresh() {
+  const mine=++revision;
+  try {
+    const url=new URL(document.body.dataset.api,location.href);
+    const from=el("from").value, to=dayMode ? from : el("to").value;
+    if(!followToday) {
+      if(!from || !to || from>to || (dateObject(to)-dateObject(from))/86400000>=93) {
+        el("history-error").hidden=false;
+        el("history-error").textContent=dayMode ? "Выберите дату." : "Укажите период от 1 до 93 дней.";
+        return;
+      }
+      url.searchParams.set("from",from);
+      url.searchParams.set("to",to);
+    }
+    el("history-error").hidden=true;
+    url.searchParams.set("interval",intervalMinutes);
+    const result=await fetch(url,{cache:"no-store"});
+    if(mine!==revision) return;
+    if(result.status===403){location.reload();return;}
+    if(!result.ok) {
+      const reason=await result.json().catch(()=>({}));
+      throw new Error(reason.error||"Сервер не вернул показания.");
+    }
+    const data=await result.json(); if(mine===revision) render(data);
+  } catch(err) {
+    if(mine!==revision) return;
+    status("Нет обновления","warning");
+    el("error").hidden=false; el("error").textContent=err.message;
+    el("devices").replaceChildren(); el("history").replaceChildren();
+    updateEquipment([]);
+    for(const k of ["power","energy","count","latest","history-energy"]) el(k).textContent="—";
+    el("energy-label").textContent="Выработка за период"; el("export").disabled=true; series=[]; draw(series); el("empty").textContent="История временно недоступна.";
+  }
+}
+function changeSelection() {
+  hidePoint();
+  el("export").disabled=true;
+  el("selected-dates").textContent="";
+  el("history-energy").textContent="—";
+  el("energy-label").textContent="Выработка за период";
+  series=[]; draw(series); el("empty").textContent="Загрузка истории…"; renderHistoryTable();
+  refresh();
+}
+for (const [id,minutes] of [["ten",10],["hour",60]]) {
+  el(id).addEventListener("click",()=>{
+    if(intervalMinutes===minutes) return;
+    intervalMinutes=minutes;
+    saveInterval();
+    updateIntervalButtons();
+    changeSelection();
+  });
+}
+el("day").addEventListener("click",()=>{
+  if (dayMode) return;
+  setDayMode(true);
+  followToday = !el("from").value;
+  changeSelection();
+});
+el("range").addEventListener("click",()=>{
+  if (!dayMode) return;
+  setDayMode(false);
+  el("to").value = el("from").value;
+  followToday = !el("from").value;
+  changeSelection();
+});
+el("today").addEventListener("click",()=>{
+  setDayMode(true);
+  followToday = true;
+  el("from").value = el("to").value = stationToday;
+  changeSelection();
+});
+for(const [id,months] of [["month",1],["two-months",2],["three-months",3]]) {
+  el(id).addEventListener("click",()=>preset(months));
+}
+for(const id of ["from","to"]) el(id).addEventListener("change",()=>{
+  followToday=false;
+  changeSelection();
+});
+el("export").addEventListener("click",()=>{if(reportUrl) location.href=reportUrl;});
+window.addEventListener("resize",()=>{if(series.length) draw(series);});
+const equipment = new Map([...el("equipment").querySelectorAll("[data-unit]")].map(button=>[Number(button.dataset.unit),button]));
+function updateEquipment(devices) {
+  const readings=new Map(devices.map(device=>[device.id,device]));
+  for(const [id,button] of equipment) {
+    const device=readings.get(id);
+    const fresh=device?.fresh===true;
+    const status=button.querySelector(".connection");
+    status.textContent=fresh?"На связи":"Нет свежих данных";
+    status.classList.toggle("good",fresh);
+    status.classList.toggle("warning",!fresh);
+    button.querySelector(".inverter-power").textContent=fresh?fmt(device.kw,3)+" кВт":"—";
+    if(device) button.querySelector(".answer-time").textContent="Последний ответ: "+(device.last_response||"—");
+  }
+}
+let inverterButton=null, inverterRevision=0, inverterPoints=[];
+function drawInverter() {
+  const chart=el("inverter-chart");
+  chart.replaceChildren();
+  const values=inverterPoints.filter(point=>point.kw!=null).map(point=>Number(point.kw));
+  chart.hidden=!values.length;
+  if(!values.length) return;
+  const width=chart.clientWidth, height=chart.clientHeight;
+  chart.setAttribute("viewBox","0 0 "+width+" "+height);
+  const left=40,right=width-12,top=10,bottom=height-26;
+  const lower=Math.min(0,...values),upper=Math.max(1,...values);
+  const y=value=>bottom-(value-lower)/(upper-lower)*(bottom-top);
+  const x=index=>left+index/inverterPoints.length*(right-left);
+  for(const value of [lower,(lower+upper)/2,upper]) {
+    chart.append(svg("line",{x1:left,x2:right,y1:y(value),y2:y(value),stroke:"#dce4d9"}));
+    chart.append(svg("text",{x:left-4,y:y(value)+4,"text-anchor":"end"},fmt(value,1)));
+  }
+  for(const hour of [0,6,12,18,24]) {
+    chart.append(svg("text",{x:x(hour*6),y:height-6,"text-anchor":hour===0?"start":hour===24?"end":"middle"},
+      String(hour).padStart(2,"0")+":00"));
+  }
+  const path=[];
+  inverterPoints.forEach((point,index)=>{
+    if(point.kw==null) return;
+    const cx=x(index),cy=y(Number(point.kw));
+    path.push((inverterPoints[index-1]?.kw==null?"M":"L")+cx+","+cy);
+    const dot=svg("circle",{cx,cy,r:2.5,fill:"#3e704e"});
+    dot.append(svg("title",{},point.time+" · "+fmt(point.kw,3)+" кВт"));
+    chart.append(dot);
+  });
+  chart.prepend(svg("path",{d:path.join(" "),fill:"none",stroke:"#3e704e","stroke-width":2}));
+}
+async function loadInverterDay() {
+  const mine=++inverterRevision, date=el("inverter-date").value;
+  el("inverter-status").textContent="Загрузка…";
+  el("inverter-daily").textContent=el("inverter-total").textContent="—";
+  el("inverter-observed").textContent="";
+  inverterPoints=[];drawInverter();
+  try {
+    const url=new URL(inverterButton.dataset.url,location.href);
+    if(date) url.searchParams.set("date",date);
+    const response=await fetch(url,{cache:"no-store"});
+    const data=await response.json();
+    if(mine!==inverterRevision) return;
+    if(!response.ok) throw new Error(data.error);
+    el("inverter-date").value=data.date;
+    el("inverter-daily").textContent=data.daily==null?"—":fmt(data.daily,2)+" кВт·ч";
+    el("inverter-total").textContent=data.total==null?"—":fmt(data.total,2)+" кВт·ч";
+    el("inverter-observed").textContent=data.observed?"Счётчики на "+data.observed+" UTC+5":"";
+    inverterPoints=data.points;drawInverter();
+    el("inverter-status").textContent=el("inverter-chart").hidden?"За выбранный день нет данных":"Мощность, кВт · время станции UTC+5";
+  } catch(error) {
+    if(mine===inverterRevision) el("inverter-status").textContent=error.message||"Не удалось загрузить данные.";
+  }
+}
+for(const button of equipment.values()) {
+  button.addEventListener("click",()=>{
+    inverterButton=button;
+    el("inverter-title").textContent=button.querySelector("strong").textContent;
+    el("inverter-date").value=dayMode?el("from").value:stationToday;
+    el("inverter-dialog").showModal();
+    loadInverterDay();
+  });
+}
+el("inverter-date").addEventListener("change",loadInverterDay);
+el("inverter-dialog").addEventListener("close",()=>{inverterRevision++;});
+window.addEventListener("resize",()=>{if(el("inverter-dialog").open) drawInverter();});
+async function refreshMeteoCard() {
+  const summary=el("meteo-summary");
+  try {
+    const response=await fetch(summary.dataset.api,{cache:"no-store"});
+    if(!response.ok) throw new Error();
+    const {channels}=await response.json();
+    const stamp=channels.reduce((latest,channel)=>
+      channel.observed && (!latest || channel.observed>latest)?channel.observed:latest,null);
+    el("ammonit-poll").textContent=stamp?stamp.slice(0,19).replace("T"," "):"—";
+    if(stamp) el("ammonit-poll").dateTime=stamp; else el("ammonit-poll").removeAttribute("datetime");
+    el("meteo-stamp").textContent=stamp
+      ? stamp.slice(0,19).replace("T"," ")+(Date.now()-Date.parse(stamp)>900000?" · данные устарели":"")
+      : "Нет данных";
+    for(const [id,address] of [["irradiance",100],["air-temperature",124]]) {
+      const value=channels.find(channel=>channel.register===address)?.value;
+      el(id).textContent=fmt(value,3);
+      el(id).title=el("meteo-stamp").textContent;
+    }
+    summary.replaceChildren();
+    const units={"W/m²":"Вт/м²","m/s":"м/с"};
+    for(const [address,label] of [[100,"Солнечная иррадиация"],[124,"Воздух"],[122,"Панели"],[130,"Ветер"]]) {
+      const value=channels.find(item=>item.register===address);
+      const block=document.createElement("div"), name=document.createElement("dt"), reading=document.createElement("dd");
+      block.className="weather-row";
+      name.textContent=label;
+      reading.textContent=value?.value==null?"Нет данных":fmt(value.value,3)+" "+(units[value.unit]||value.unit);
+      block.append(name,reading);
+      summary.append(block);
+    }
+  } catch {
+    summary.replaceChildren();
+    for(const id of ["irradiance","air-temperature"]) {
+      el(id).textContent="—";
+      el(id).title="Нет данных";
+    }
+    el("meteo-stamp").textContent="Нет данных";
+  }
+}
+refresh(); setInterval(refresh,30000);
+refreshMeteoCard(); setInterval(refreshMeteoCard,30000);
+</script>
+</body>
+</html>

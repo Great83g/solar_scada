@@ -1,0 +1,16 @@
+[Unit]
+Description=Read six JezSolar inverters into PostgreSQL
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=scada
+WorkingDirectory=/opt/solar_scada/app
+EnvironmentFile=/etc/jezsolar-logger.conf
+Environment=DJANGO_SETTINGS_MODULE=config.settings
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/solar_scada/venv/bin/python -u /opt/solar_scada/jezsolar/current/collector.py ${SMARTLOGGER_HOST} --cycles 1
+TimeoutStartSec=180
+NoNewPrivileges=yes
+UMask=0077
