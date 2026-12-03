@@ -30,9 +30,16 @@ summary { cursor:pointer; color:var(--muted); }
 .history-controls .periods:last-child{margin-left:auto}.chart-wrap{position:relative}.chart{touch-action:pan-y}
 .chart-tooltip{position:absolute;top:4px;pointer-events:none;z-index:1;padding:8px 10px;border:1px solid #cfdbce;border-radius:7px;background:white;color:var(--ink);box-shadow:0 3px 12px #23362f18;white-space:pre-line;font-size:13px}
 #history-error{margin-top:8px}button:disabled{opacity:.55;cursor:default}
-.equipment-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:10px; margin:10px 0 18px; }
-.equipment-card { min-width:0; text-align:left; padding:12px; background:#f8faf5; }
-.equipment-card strong,.equipment-card span { display:block; }
+.equipment-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr)); gap:10px; margin:10px 0 18px; }
+.equipment-card { min-width:0; text-align:left; padding:12px; background:#f8faf5; border:1px solid #d5ded3; border-radius:7px; overflow-wrap:anywhere; }
+.equipment-card strong,.equipment-card span,.equipment-card time { display:block; }
+.equipment-photo { width:80px; height:auto; display:block; margin:6px 0; }
+.equipment-model { color:var(--muted); font-size:11px; }
+.source-card { background:#edf3e7; }
+.source-card p { margin-top:8px; }
+.source-card time, .source-card #smartlogger-poll { display:block; margin-top:4px; font-weight:600; }
+@media (min-width:1440px) { .equipment-grid { grid-template-columns:repeat(8,minmax(0,1fr)); } }
+@media (max-width:420px) { .equipment-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 .equipment-card .inverter-power { margin:5px 0; font-size:19px; font-weight:600; }
 .equipment-card .answer-time,.equipment-card .connection { font-size:12px; }
 .equipment-card .connection { margin-top:5px; }
@@ -97,12 +104,25 @@ summary { cursor:pointer; color:var(--muted); }
 <section class="panel">
 <div class="panel-heading"><h2>Состояние оборудования</h2><p class="muted">Ответили <strong id="count">—</strong> из 6 · <span id="latest">—</span></p></div>
 <div id="equipment" class="equipment-grid">
-{% for id, name in inverter_units %}
+{% for id, name, model in inverter_units %}
 <button type="button" class="equipment-card" data-unit="{{ id }}" data-url="{% url 'dashboard:inverter_day' id %}">
-<strong>{{ name }}</strong><span class="inverter-power">—</span>
+<strong>{{ name }}</strong>
+{% if model %}
+<img class="equipment-photo" src="{% url 'dashboard:sun2000_photo' %}" width="80" height="56" alt="">
+<span class="equipment-model">Huawei {{ model }}</span>
+{% endif %}
+<span class="inverter-power">—</span>
 <span class="answer-time muted">Последний ответ: —</span><span class="connection warning">Нет свежих данных</span>
 </button>
 {% endfor %}
+<article class="equipment-card source-card">
+<strong>SmartLogger</strong><p class="muted">Последний опрос инверторов</p>
+<span id="smartlogger-poll">—</span>
+</article>
+<article class="equipment-card source-card">
+<strong>Ammonit</strong><p class="muted">Последний опрос метеостанции</p>
+<time id="ammonit-poll">—</time>
+</article>
 </div>
 <div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
 </section>
@@ -320,6 +340,7 @@ function render(data) {
   el("devices").replaceChildren();
   data.devices.forEach(d=>row(el("devices"),[d.name,d.time||"—",fmt(d.kw,3),fmt(d.daily,2),fmt(d.total,2)]));
   updateEquipment(data.devices);
+  el("smartlogger-poll").textContent=data.latest||"—";
   el("metric").textContent=intervalMinutes===60 ? "Средняя мощность за час по счётчикам, кВт" : "Активная мощность, кВт · архив по двум замерам, онлайн по одному";
   const complete=data.energy_hours===data.energy_expected_hours;
   el("energy-label").textContent=complete?"Выработка за период":"Выработка за период · неполная ("+data.energy_hours+" из "+data.energy_expected_hours+" ч)";
@@ -497,7 +518,10 @@ async function refreshMeteoCard() {
     const response=await fetch(summary.dataset.api,{cache:"no-store"});
     if(!response.ok) throw new Error();
     const {channels}=await response.json();
-    const stamp=channels[0]?.observed;
+    const stamp=channels.reduce((latest,channel)=>
+      channel.observed && (!latest || channel.observed>latest)?channel.observed:latest,null);
+    el("ammonit-poll").textContent=stamp?stamp.slice(0,19).replace("T"," "):"—";
+    if(stamp) el("ammonit-poll").dateTime=stamp; else el("ammonit-poll").removeAttribute("datetime");
     el("meteo-stamp").textContent=stamp
       ? stamp.slice(0,19).replace("T"," ")+(Date.now()-Date.parse(stamp)>900000?" · данные устарели":"")
       : "Нет данных";

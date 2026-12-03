@@ -18,6 +18,8 @@ from .report import workbook
 LOCAL = ZoneInfo("Asia/Almaty")
 UNITS = {2: "COM1-12", 1: "COM1-13", 3: "COM1-14",
          5: "COM2-12", 4: "COM2-13", 6: "COM2-14"}
+# Confirmed against the SmartLogger identification screen (see JezSolar commissioning notes).
+INVERTER_MODELS = {6: "SUN2000-215KTL-H0"}
 TABLE = "telemetry_jezsolar_pilot"
 FRESH_FOR = timedelta(minutes=15)
 LATEST = """
@@ -96,7 +98,8 @@ def combine_history(live, archive):
 @login_required(login_url="admin:login")
 @require_GET
 def overview(request):
-    return render(request, "dashboard/live.html", {"inverter_units": UNITS.items()})
+    equipment = [(unit, name, INVERTER_MODELS.get(unit)) for unit, name in UNITS.items()]
+    return render(request, "dashboard/live.html", {"inverter_units": equipment})
 
 
 def snapshot(rows, history, day, now, previous_responses=None):

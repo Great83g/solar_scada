@@ -8,6 +8,7 @@ app_name = "dashboard"
 urlpatterns = [
     path("", live.overview, name="home"),
     path("data/", live.data, name="data"),
+    path("equipment/sun2000-215ktl-h0.webp", inverters.sun2000_photo, name="sun2000_photo"),
     path("inverters/<int:unit>/", inverters.day, name="inverter_day"),
     path("history.xlsx", live.export_history, name="export_history"),
     path("meteo/", meteo.overview, name="meteo"),
