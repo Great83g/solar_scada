@@ -19,6 +19,7 @@ LOCAL = ZoneInfo("Asia/Almaty")
 UNITS = {2: "COM1-12", 1: "COM1-13", 3: "COM1-14",
          5: "COM2-12", 4: "COM2-13", 6: "COM2-14"}
 TABLE = "telemetry_jezsolar_pilot"
+FRESH_FOR = timedelta(minutes=15)
 LATEST = """
     SELECT slot_start, unit_id, observed_at, active_power_kw, daily_energy_kwh, total_energy_kwh
     FROM telemetry_jezsolar_pilot
@@ -95,19 +96,24 @@ def combine_history(live, archive):
 @login_required(login_url="admin:login")
 @require_GET
 def overview(request):
-    return render(request, "dashboard/live.html")
+    return render(request, "dashboard/live.html", {"inverter_units": UNITS.items()})
 
 
-def snapshot(rows, history, day, now):
+def snapshot(rows, history, day, now, previous_responses=None):
     readings = {unit: (observed, power, daily, total)
                 for _, unit, observed, power, daily, total in rows}
     latest = max((r[0] for r in readings.values()), default=None)
     full = len(readings) == len(UNITS)
     devices = []
+    previous_responses = previous_responses or {}
     for unit, name in UNITS.items():
         values = readings.get(unit)
+        last_response = values[0] if values else previous_responses.get(unit)
         devices.append({
+            "id": unit,
             "name": name,
+            "fresh": values is not None and values[1] is not None and now - values[0] <= FRESH_FOR,
+            "last_response": last_response.astimezone(LOCAL).strftime("%d.%m.%Y %H:%M:%S") if last_response else None,
             "time": values[0].astimezone(LOCAL).strftime("%H:%M:%S") if values else None,
             "kw": values[1] if values else None,
             "daily": values[2] if values else None,
@@ -117,7 +123,7 @@ def snapshot(rows, history, day, now):
         "day": day.isoformat(),
         "today": now.astimezone(LOCAL).date().isoformat(),
         "latest": latest.astimezone(LOCAL).strftime("%d.%m.%Y %H:%M:%S") if latest else None,
-        "stale": latest is not None and now - latest > timedelta(minutes=15),
+        "stale": latest is not None and now - latest > FRESH_FOR,
         "count": len(readings),
         "power": sum(v[1] for v in readings.values()) if full else None,
         "energy": sum(v[2] for v in readings.values()) if full else None,
@@ -197,15 +203,27 @@ def data(request):
             if not (has_live or has_archive):
                 return JsonResponse({"error": "Ожидается первый запуск сборщика."}, status=503)
             rows = []
+            previous_responses = {}
             if has_live:
                 cursor.execute(LATEST)
                 rows = cursor.fetchall()
+                missing_units = list(UNITS.keys() - {row[1] for row in rows})
+                if missing_units:
+                    cursor.execute(f"""
+                        SELECT missing.unit_id, last.observed_at
+                        FROM unnest(%s::integer[]) AS missing(unit_id)
+                        CROSS JOIN LATERAL (
+                            SELECT observed_at FROM {TABLE}
+                            WHERE unit_id = missing.unit_id ORDER BY slot_start DESC LIMIT 1
+                        ) AS last
+                    """, [missing_units])
+                    previous_responses = dict(cursor.fetchall())
             history, hours = read_history(cursor, start, end, interval, has_archive, has_live)
     except DatabaseError:
         return JsonResponse({"error": "Не удалось прочитать телеметрию из базы."}, status=503)
     if explicit_range or "date" not in request.GET:
         history = complete_slots(history, start, end, interval)
-    result = snapshot(rows, history, start.date(), now)
+    result = snapshot(rows, history, start.date(), now, previous_responses)
     verified = [kw for _, count, kw, _ in hours if count == len(UNITS) and kw is not None]
     result.update(interval_minutes=interval, energy_hours=len(verified),
                   energy_expected_hours=(end - start).days * 24,
@@ -223,8 +241,11 @@ def archive_number(value):
         return None
 
 
-def archived_inverters(cursor, start, end, interval):
-    dataset = "all_inverters_5min.csv"
+RAW_INVERTERS = "all_inverters_5min.csv"
+
+
+def inverter_archive_columns(cursor):
+    dataset = RAW_INVERTERS
     cursor.execute("SELECT headers FROM telemetry_jezsolar_archive_files WHERE dataset = %s", [dataset])
     header_row = cursor.fetchone()
     if not header_row:
@@ -232,8 +253,12 @@ def archived_inverters(cursor, start, end, interval):
     headers = header_row[0]
     if isinstance(headers, str):
         headers = json.loads(headers)
-    names = {''.join(c for c in label.casefold() if c.isalnum()): index
-             for index, label in enumerate(headers)}
+    return {''.join(c for c in label.casefold() if c.isalnum()): index
+            for index, label in enumerate(headers)}
+
+
+def archived_inverters(cursor, start, end, interval):
+    names = inverter_archive_columns(cursor)
     candidates = ("packw", "pkw", "activepowerkw") if interval == 10 else (
         "eactotalkwh", "eactotal", "totalenergykwh",
     )
@@ -248,7 +273,7 @@ def archived_inverters(cursor, start, end, interval):
         FROM telemetry_jezsolar_archive_rows
         WHERE dataset = %s AND observed_at BETWEEN %s AND %s
         ORDER BY observed_at
-    """, [index, dataset, start - padding, end + padding])
+    """, [index, RAW_INVERTERS, start - padding, end + padding])
     readings = defaultdict(lambda: defaultdict(set))
     for slot, device, text in cursor.fetchall():
         readings[device][slot].add(archive_number(text))

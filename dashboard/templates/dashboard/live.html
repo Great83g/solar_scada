@@ -30,6 +30,17 @@ summary { cursor:pointer; color:var(--muted); }
 .history-controls .periods:last-child{margin-left:auto}.chart-wrap{position:relative}.chart{touch-action:pan-y}
 .chart-tooltip{position:absolute;top:4px;pointer-events:none;z-index:1;padding:8px 10px;border:1px solid #cfdbce;border-radius:7px;background:white;color:var(--ink);box-shadow:0 3px 12px #23362f18;white-space:pre-line;font-size:13px}
 #history-error{margin-top:8px}button:disabled{opacity:.55;cursor:default}
+.equipment-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:10px; margin:10px 0 18px; }
+.equipment-card { min-width:0; text-align:left; padding:12px; background:#f8faf5; }
+.equipment-card strong,.equipment-card span { display:block; }
+.equipment-card .inverter-power { margin:5px 0; font-size:19px; font-weight:600; }
+.equipment-card .answer-time,.equipment-card .connection { font-size:12px; }
+.equipment-card .connection { margin-top:5px; }
+.inverter-dialog { width:min(760px,calc(100% - 24px)); max-height:calc(100% - 24px); padding:0; color:var(--ink); border:1px solid var(--line); border-radius:12px; }
+.inverter-dialog::backdrop { background:#23362f75; }
+.inverter-counters { display:flex; flex-wrap:wrap; gap:10px 24px; margin:10px 0; }
+.inverter-counters dd { margin:3px 0 0; font-size:21px; font-weight:600; }
+.inverter-dialog .chart { height:210px; }
 </style>
 {% include 'dashboard/navigation_style.html' %}
 </head>
@@ -84,12 +95,33 @@ summary { cursor:pointer; color:var(--muted); }
 </section>
 </div>
 <section class="panel">
-<div class="panel-heading"><h2>Последний опрос инверторов</h2><p class="muted"><span id="latest">—</span> · <span id="count">—</span> из 6</p></div>
+<div class="panel-heading"><h2>Состояние оборудования</h2><p class="muted">Ответили <strong id="count">—</strong> из 6 · <span id="latest">—</span></p></div>
+<div id="equipment" class="equipment-grid">
+{% for id, name in inverter_units %}
+<button type="button" class="equipment-card" data-unit="{{ id }}" data-url="{% url 'dashboard:inverter_day' id %}">
+<strong>{{ name }}</strong><span class="inverter-power">—</span>
+<span class="answer-time muted">Последний ответ: —</span><span class="connection warning">Нет свежих данных</span>
+</button>
+{% endfor %}
+</div>
 <div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
 </section>
 <div class="footer"><span>Местное время станции</span><span>Обновление экрана каждые 30 секунд</span></div>
 <noscript>Для отображения показаний включите JavaScript.</noscript>
 </main>
+<dialog id="inverter-dialog" class="inverter-dialog" aria-labelledby="inverter-title">
+<div class="panel">
+<div class="panel-heading"><h2 id="inverter-title">Инвертор</h2><form method="dialog"><button>Закрыть</button></form></div>
+<div class="dates"><label for="inverter-date">День</label><input type="date" id="inverter-date"></div>
+<dl class="inverter-counters">
+<div><dt class="muted">Выработка за сутки</dt><dd id="inverter-daily">—</dd></div>
+<div><dt class="muted">Общий счётчик</dt><dd id="inverter-total">—</dd></div>
+</dl>
+<p class="muted" id="inverter-observed"></p>
+<p id="inverter-status" role="status">Загрузка…</p>
+<svg id="inverter-chart" class="chart" role="img" aria-label="График мощности выбранного инвертора, кВт" hidden></svg>
+</div>
+</dialog>
 <script>
 "use strict";
 const el = id => document.getElementById(id);
@@ -287,6 +319,7 @@ function render(data) {
   else status("Свежие данные","good");
   el("devices").replaceChildren();
   data.devices.forEach(d=>row(el("devices"),[d.name,d.time||"—",fmt(d.kw,3),fmt(d.daily,2),fmt(d.total,2)]));
+  updateEquipment(data.devices);
   el("metric").textContent=intervalMinutes===60 ? "Средняя мощность за час по счётчикам, кВт" : "Активная мощность, кВт · архив по двум замерам, онлайн по одному";
   const complete=data.energy_hours===data.energy_expected_hours;
   el("energy-label").textContent=complete?"Выработка за период":"Выработка за период · неполная ("+data.energy_hours+" из "+data.energy_expected_hours+" ч)";
@@ -326,6 +359,7 @@ async function refresh() {
     status("Нет обновления","warning");
     el("error").hidden=false; el("error").textContent=err.message;
     el("devices").replaceChildren(); el("history").replaceChildren();
+    updateEquipment([]);
     for(const k of ["power","energy","count","latest","history-energy"]) el(k).textContent="—";
     el("energy-label").textContent="Выработка за период"; el("export").disabled=true; series=[]; draw(series); el("empty").textContent="История временно недоступна.";
   }
@@ -376,6 +410,87 @@ for(const id of ["from","to"]) el(id).addEventListener("change",()=>{
 });
 el("export").addEventListener("click",()=>{if(reportUrl) location.href=reportUrl;});
 window.addEventListener("resize",()=>{if(series.length) draw(series);});
+const equipment = new Map([...el("equipment").querySelectorAll("[data-unit]")].map(button=>[Number(button.dataset.unit),button]));
+function updateEquipment(devices) {
+  const readings=new Map(devices.map(device=>[device.id,device]));
+  for(const [id,button] of equipment) {
+    const device=readings.get(id);
+    const fresh=device?.fresh===true;
+    const status=button.querySelector(".connection");
+    status.textContent=fresh?"На связи":"Нет свежих данных";
+    status.classList.toggle("good",fresh);
+    status.classList.toggle("warning",!fresh);
+    button.querySelector(".inverter-power").textContent=fresh?fmt(device.kw,3)+" кВт":"—";
+    if(device) button.querySelector(".answer-time").textContent="Последний ответ: "+(device.last_response||"—");
+  }
+}
+let inverterButton=null, inverterRevision=0, inverterPoints=[];
+function drawInverter() {
+  const chart=el("inverter-chart");
+  chart.replaceChildren();
+  const values=inverterPoints.filter(point=>point.kw!=null).map(point=>Number(point.kw));
+  chart.hidden=!values.length;
+  if(!values.length) return;
+  const width=chart.clientWidth, height=chart.clientHeight;
+  chart.setAttribute("viewBox","0 0 "+width+" "+height);
+  const left=40,right=width-12,top=10,bottom=height-26;
+  const lower=Math.min(0,...values),upper=Math.max(1,...values);
+  const y=value=>bottom-(value-lower)/(upper-lower)*(bottom-top);
+  const x=index=>left+index/inverterPoints.length*(right-left);
+  for(const value of [lower,(lower+upper)/2,upper]) {
+    chart.append(svg("line",{x1:left,x2:right,y1:y(value),y2:y(value),stroke:"#dce4d9"}));
+    chart.append(svg("text",{x:left-4,y:y(value)+4,"text-anchor":"end"},fmt(value,1)));
+  }
+  for(const hour of [0,6,12,18,24]) {
+    chart.append(svg("text",{x:x(hour*6),y:height-6,"text-anchor":hour===0?"start":hour===24?"end":"middle"},
+      String(hour).padStart(2,"0")+":00"));
+  }
+  const path=[];
+  inverterPoints.forEach((point,index)=>{
+    if(point.kw==null) return;
+    const cx=x(index),cy=y(Number(point.kw));
+    path.push((inverterPoints[index-1]?.kw==null?"M":"L")+cx+","+cy);
+    const dot=svg("circle",{cx,cy,r:2.5,fill:"#3e704e"});
+    dot.append(svg("title",{},point.time+" · "+fmt(point.kw,3)+" кВт"));
+    chart.append(dot);
+  });
+  chart.prepend(svg("path",{d:path.join(" "),fill:"none",stroke:"#3e704e","stroke-width":2}));
+}
+async function loadInverterDay() {
+  const mine=++inverterRevision, date=el("inverter-date").value;
+  el("inverter-status").textContent="Загрузка…";
+  el("inverter-daily").textContent=el("inverter-total").textContent="—";
+  el("inverter-observed").textContent="";
+  inverterPoints=[];drawInverter();
+  try {
+    const url=new URL(inverterButton.dataset.url,location.href);
+    if(date) url.searchParams.set("date",date);
+    const response=await fetch(url,{cache:"no-store"});
+    const data=await response.json();
+    if(mine!==inverterRevision) return;
+    if(!response.ok) throw new Error(data.error);
+    el("inverter-date").value=data.date;
+    el("inverter-daily").textContent=data.daily==null?"—":fmt(data.daily,2)+" кВт·ч";
+    el("inverter-total").textContent=data.total==null?"—":fmt(data.total,2)+" кВт·ч";
+    el("inverter-observed").textContent=data.observed?"Счётчики на "+data.observed+" UTC+5":"";
+    inverterPoints=data.points;drawInverter();
+    el("inverter-status").textContent=el("inverter-chart").hidden?"За выбранный день нет данных":"Мощность, кВт · время станции UTC+5";
+  } catch(error) {
+    if(mine===inverterRevision) el("inverter-status").textContent=error.message||"Не удалось загрузить данные.";
+  }
+}
+for(const button of equipment.values()) {
+  button.addEventListener("click",()=>{
+    inverterButton=button;
+    el("inverter-title").textContent=button.querySelector("strong").textContent;
+    el("inverter-date").value=dayMode?el("from").value:stationToday;
+    el("inverter-dialog").showModal();
+    loadInverterDay();
+  });
+}
+el("inverter-date").addEventListener("change",loadInverterDay);
+el("inverter-dialog").addEventListener("close",()=>{inverterRevision++;});
+window.addEventListener("resize",()=>{if(el("inverter-dialog").open) drawInverter();});
 async function refreshMeteoCard() {
   const summary=el("meteo-summary");
   try {

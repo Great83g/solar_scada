@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import live, meteo
+from . import inverters, live, meteo
 from .views import dashboard
 
 app_name = "dashboard"
@@ -8,6 +8,7 @@ app_name = "dashboard"
 urlpatterns = [
     path("", live.overview, name="home"),
     path("data/", live.data, name="data"),
+    path("inverters/<int:unit>/", inverters.day, name="inverter_day"),
     path("history.xlsx", live.export_history, name="export_history"),
     path("meteo/", meteo.overview, name="meteo"),
     path("meteo/latest/", meteo.latest, name="meteo_latest"),

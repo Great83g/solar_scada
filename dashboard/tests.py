@@ -22,6 +22,26 @@ class TelemetryTests(SimpleTestCase):
         self.assertTrue(partial["stale"])
         self.assertIsNone(partial["devices"][-1]["kw"])
 
+    def test_equipment_freshness_and_previous_response(self):
+        slot = datetime(2026, 12, 2, 0, tzinfo=LOCAL)
+        rows = [(slot, unit, slot, Decimal("0"), Decimal("0"), Decimal("5")) for unit in UNITS]
+        full = snapshot(rows, [], slot.date(), slot)
+        self.assertEqual(full["count"], 6)
+        self.assertTrue(all(device["fresh"] and device["kw"] == 0 for device in full["devices"]))
+
+        unit = rows[-1][1]
+        previous = slot - timedelta(minutes=10)
+        partial = snapshot(rows[:-1], [], slot.date(), slot, {unit: previous})
+        self.assertEqual(partial["count"], 5)
+        missing = partial["devices"][-1]
+        self.assertEqual(missing["name"], UNITS[unit])
+        self.assertFalse(missing["fresh"])
+        self.assertIsNone(missing["kw"])
+        self.assertEqual(missing["last_response"], "01.12.2026 23:50:00")
+
+        stale = snapshot(rows, [], slot.date(), slot + timedelta(minutes=16))
+        self.assertTrue(all(not device["fresh"] for device in stale["devices"]))
+
     def test_access_and_date_validation(self):
         req = RequestFactory().get("/data/", {"date": "invalid"})
         req.user = AnonymousUser()
