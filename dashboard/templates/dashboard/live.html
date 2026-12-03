@@ -32,9 +32,10 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 .chart-tooltip{position:absolute;top:4px;pointer-events:none;z-index:1;padding:8px 10px;border:1px solid #456176;border-radius:6px;background:#09131e;color:var(--white);white-space:pre-line;font-size:13px}
 #history-error{margin-top:8px}button:disabled{opacity:.55;cursor:default}
 </style>
+{% include 'dashboard/navigation_style.html' %}
 </head>
 <body data-api="{% url 'dashboard:data' %}" data-export="{% url 'dashboard:export_history' %}">
-<header><div><strong class="brand">SOLAR <span>SCADA</span></strong><span class="muted">Мониторинг станции</span></div></header>
+{% include 'dashboard/navigation.html' %}
 <main>
 <div class="toolbar"><div><h1>JezSolar</h1><p class="muted">Солнечная электростанция · 1,2 МВт</p></div>
 <span id="status" class="pill" role="status">Загрузка</span></div>
@@ -44,6 +45,11 @@ details{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}summar
 <div class="card"><div class="muted">Выработка за день замера</div><span id="energy" class="value">—</span><span class="unit">кВт·ч</span></div>
 <div class="card"><div class="muted">Инверторы в последнем опросе</div><span id="count" class="value">—</span><span class="unit">из 6</span></div>
 </div>
+<section>
+<div class="toolbar"><h2>Метеостанция</h2><span id="meteo-stamp" class="muted">Нет данных</span>
+<a class="station-link" href="{% url 'dashboard:meteo' %}">Открыть метеостанцию</a></div>
+<div class="row" id="meteo-summary" data-api="{% url 'dashboard:meteo_latest' %}"></div>
+</section>
 <section>
 <div class="toolbar"><h2>Последний опрос</h2><span class="muted" id="latest">—</span></div>
 <div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
@@ -366,7 +372,30 @@ for(const id of ["from","to"]) el(id).addEventListener("change",()=>{
 });
 el("export").addEventListener("click",()=>{if(reportUrl) location.href=reportUrl;});
 window.addEventListener("resize",()=>{if(series.length) draw(series);});
+async function refreshMeteoCard() {
+  const summary=el("meteo-summary");
+  try {
+    const response=await fetch(summary.dataset.api,{cache:"no-store"});
+    if(!response.ok) throw new Error();
+    const {channels}=await response.json();
+    const stamp=channels[0]?.observed;
+    el("meteo-stamp").textContent=stamp
+      ? stamp.slice(0,19).replace("T"," ")+(Date.now()-Date.parse(stamp)>900000?" · данные устарели":"")
+      : "Нет данных";
+    summary.replaceChildren();
+    for(const [address,label] of [[100,"Облучённость"],[124,"Воздух"],[122,"Панели"],[130,"Ветер"]]) {
+      const value=channels.find(item=>item.register===address);
+      const block=document.createElement("p");
+      block.textContent=label+" · "+(value?.value==null?"Нет данных":fmt(value.value,1)+" "+value.unit);
+      summary.append(block);
+    }
+  } catch {
+    summary.replaceChildren();
+    el("meteo-stamp").textContent="Нет данных";
+  }
+}
 refresh(); setInterval(refresh,30000);
+refreshMeteoCard(); setInterval(refreshMeteoCard,30000);
 </script>
 </body>
 </html>

@@ -1,0 +1,6 @@
+<nav class="station-nav" aria-label="Разделы панели">
+  <strong>Solar SCADA · Academ-ai</strong>
+  <a href="{% url 'dashboard:home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>Станция JezSolar</a>
+  <a href="{% url 'dashboard:meteo' %}"{% if request.resolver_match.url_name == 'meteo' %} aria-current="page"{% endif %}>Метеостанция</a>
+  <small>Время станции UTC+5</small>
+</nav>
