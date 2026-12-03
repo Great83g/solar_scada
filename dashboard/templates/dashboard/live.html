@@ -31,9 +31,9 @@ summary { cursor:pointer; color:var(--muted); }
 .chart-tooltip{position:absolute;top:4px;pointer-events:none;z-index:1;padding:8px 10px;border:1px solid #cfdbce;border-radius:7px;background:white;color:var(--ink);box-shadow:0 3px 12px #23362f18;white-space:pre-line;font-size:13px}
 #history-error{margin-top:8px}button:disabled{opacity:.55;cursor:default}
 .equipment-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr)); gap:10px; margin:10px 0 18px; }
-.equipment-card { min-width:0; text-align:left; padding:12px; background:#f8faf5; border:1px solid #d5ded3; border-radius:7px; overflow-wrap:anywhere; }
+.equipment-card { display:flex; flex-direction:column; align-items:flex-start; min-width:0; text-align:left; padding:12px; background:#f8faf5; border:1px solid #d5ded3; border-radius:7px; overflow-wrap:anywhere; }
 .equipment-card strong,.equipment-card span,.equipment-card time { display:block; }
-.equipment-photo { width:80px; height:auto; display:block; margin:6px 0; }
+.equipment-photo { display:block; width:80px; max-width:100%; height:56px; object-fit:contain; object-position:left center; margin:6px 0; }
 .equipment-model { color:var(--muted); font-size:11px; }
 .source-card { background:#edf3e7; }
 .source-card p { margin-top:8px; }
@@ -116,11 +116,15 @@ summary { cursor:pointer; color:var(--muted); }
 </button>
 {% endfor %}
 <article class="equipment-card source-card">
-<strong>SmartLogger</strong><p class="muted">Последний опрос инверторов</p>
+<strong>SmartLogger</strong>
+<img class="equipment-photo" src="{% url 'dashboard:smartlogger_photo' %}" width="80" height="56" alt="">
+<p class="muted">Последний опрос инверторов</p>
 <span id="smartlogger-poll">—</span>
 </article>
 <article class="equipment-card source-card">
-<strong>Ammonit</strong><p class="muted">Последний опрос метеостанции</p>
+<strong>Ammonit</strong>
+<img class="equipment-photo" src="{% url 'dashboard:ammonit_photo' %}" width="80" height="56" alt="">
+<p class="muted">Последний опрос метеостанции</p>
 <time id="ammonit-poll">—</time>
 </article>
 </div>

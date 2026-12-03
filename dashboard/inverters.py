@@ -10,14 +10,14 @@ from django.views.decorators.http import require_GET
 from . import live
 
 
-
 @require_GET
-def sun2000_photo(request):
-    # Product photograph from Huawei FusionSolar's SUN2000-215KTL-H0 datasheet.
-    path = Path(__file__).with_name("assets") / "sun2000-215ktl-h0.webp"
+def equipment_photo(request, filename):
+    # The URL patterns supply fixed filenames from the release.
+    path = Path(__file__).with_name("assets") / filename
     response = FileResponse(path.open("rb"), content_type="image/webp")
     response["Cache-Control"] = "public, max-age=86400"
     return response
+
 
 def archive_counters(cursor, name, start, end):
     columns = live.inverter_archive_columns(cursor)

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory, SimpleTestCase
+from django.urls import reverse
 
 from .live import LOCAL, UNITS, data, overview, snapshot
 
@@ -41,6 +42,22 @@ class TelemetryTests(SimpleTestCase):
 
         stale = snapshot(rows, [], slot.date(), slot + timedelta(minutes=16))
         self.assertTrue(all(not device["fresh"] for device in stale["devices"]))
+
+    def test_installed_equipment_photos(self):
+        request = RequestFactory().get("/")
+        request.user = SimpleNamespace(is_authenticated=True)
+        page = overview(request)
+        for route, count in (("sun2000_photo", 6), ("smartlogger_photo", 1), ("ammonit_photo", 1)):
+            with self.subTest(route=route):
+                url = reverse("dashboard:" + route)
+                self.assertContains(page, f'src="{url}"', count=count)
+                response = self.client.get(url)
+                try:
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response["Content-Type"], "image/webp")
+                    self.assertEqual(next(iter(response.streaming_content))[8:12], b"WEBP")
+                finally:
+                    response.close()
 
     def test_access_and_date_validation(self):
         req = RequestFactory().get("/data/", {"date": "invalid"})
