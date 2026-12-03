@@ -30,8 +30,8 @@ LATEST = """
     )
 """
 HISTORY = """
-    SELECT slot_start, COUNT(*), SUM(active_power_kw)
-    FROM telemetry_jezsolar_pilot
+    SELECT slot_start, COUNT(*), SUM(active_power_kw), {source}
+    FROM {readings}
     WHERE slot_start >= %s AND slot_start < %s AND unit_id BETWEEN 1 AND 6
     GROUP BY slot_start ORDER BY slot_start
 """
@@ -58,32 +58,46 @@ ARCHIVE_HOURS = """
 
 LIVE_HOUR_INVERTERS = """
     WITH boundaries AS (
-        SELECT slot_start, unit_id, total_energy_kwh
-        FROM telemetry_jezsolar_pilot
+        SELECT slot_start, unit_id, total_energy_kwh, recovered
+        FROM {readings}
         WHERE slot_start BETWEEN %s AND %s AND unit_id BETWEEN 1 AND 6
           AND EXTRACT(MINUTE FROM slot_start AT TIME ZONE 'Asia/Almaty') = 0
           AND observed_at >= slot_start AND observed_at < slot_start + interval '1 minute'
     )
-    SELECT a.slot_start, a.unit_id, b.total_energy_kwh - a.total_energy_kwh AS kw
+    SELECT a.slot_start, a.unit_id, b.total_energy_kwh - a.total_energy_kwh AS kw,
+           a.recovered AND b.recovered AS recovered,
+           a.recovered OR b.recovered AS uses_archive
     FROM boundaries a JOIN boundaries b
       ON b.unit_id = a.unit_id AND b.slot_start = a.slot_start + interval '1 hour'
     WHERE b.total_energy_kwh >= a.total_energy_kwh
 """
 LIVE_HOURS = f"""
-    SELECT slot_start, count(*), sum(kw)
+    SELECT slot_start, count(*), sum(kw),
+           CASE WHEN bool_and(recovered) THEN 'logger' WHEN bool_or(uses_archive) THEN 'mixed' ELSE 'live' END
     FROM ({LIVE_HOUR_INVERTERS}) AS hourly
     GROUP BY slot_start ORDER BY slot_start
 """
 
 
-def hourly_history(cursor, start, end, has_archive, has_live=True):
+HISTORY_SOURCE = """CASE WHEN bool_and(recovered) THEN 'logger'
+                          WHEN bool_or(recovered) THEN 'mixed' ELSE 'live' END"""
+
+
+def history_input(cursor):
+    cursor.execute("SELECT to_regclass('jezsolar_history_samples')")
+    if cursor.fetchone()[0] is not None:
+        return "jezsolar_history_samples"
+    return f"(SELECT *, false AS recovered FROM {TABLE}) AS readings"
+
+
+def hourly_history(cursor, start, end, has_archive, has_live=True, readings=None):
     archive = []
     if has_archive:
         cursor.execute(ARCHIVE_HOURS, [start, end])
         archive = cursor.fetchall()
     if not has_live:
         return combine_history([], archive)
-    cursor.execute(LIVE_HOURS, [start, end])
+    cursor.execute(LIVE_HOURS.format(readings=readings or history_input(cursor)), [start, end])
     return combine_history(cursor.fetchall(), archive)
 
 
@@ -91,7 +105,7 @@ def combine_history(live, archive):
     slots = {r[0]: (*r, "archive") for r in archive}
     for r in live:
         if r[0] not in slots or r[1] == len(UNITS) or slots[r[0]][2] is None:
-            slots[r[0]] = (*r, "live")
+            slots[r[0]] = r if len(r) == 4 else (*r, "live")
     return sorted(slots.values())
 
 
@@ -161,12 +175,13 @@ def selection(query, today):
 
 
 def read_history(cursor, start, end, interval, has_archive, has_live):
-    hours = hourly_history(cursor, start, end, has_archive, has_live)
+    readings = history_input(cursor) if has_live else None
+    hours = hourly_history(cursor, start, end, has_archive, has_live, readings)
     if interval == 60:
         return hours, hours
     live_history, archived = [], []
     if has_live:
-        cursor.execute(HISTORY, [start, end])
+        cursor.execute(HISTORY.format(readings=readings, source=HISTORY_SOURCE), [start, end])
         live_history = cursor.fetchall()
     if has_archive:
         cursor.execute(ARCHIVE_HISTORY, [start, end])
@@ -309,11 +324,12 @@ def archived_inverters(cursor, start, end, interval):
 
 
 def live_inverters(cursor, start, end, interval):
+    readings = history_input(cursor)
     if interval == 60:
-        query = LIVE_HOUR_INVERTERS
+        query = "SELECT slot_start, unit_id, kw FROM (" + LIVE_HOUR_INVERTERS.format(readings=readings) + ") h"
     else:
         query = f"""
-            SELECT slot_start, unit_id, active_power_kw FROM {TABLE}
+            SELECT slot_start, unit_id, active_power_kw FROM {readings}
             WHERE slot_start >= %s AND slot_start < %s AND unit_id BETWEEN 1 AND 6
         """
     cursor.execute(query, [start, end])

@@ -66,7 +66,7 @@ def day(request, unit):
             if has_live:
                 cursor.execute(f"""
                     SELECT slot_start, observed_at, active_power_kw, daily_energy_kwh, total_energy_kwh
-                    FROM {live.TABLE} WHERE unit_id = %s AND slot_start >= %s AND slot_start < %s
+                    FROM {live.history_input(cursor)} WHERE unit_id = %s AND slot_start >= %s AND slot_start < %s
                     ORDER BY slot_start DESC
                 """, [unit, start, end])
                 rows = cursor.fetchall()

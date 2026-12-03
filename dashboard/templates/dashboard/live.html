@@ -320,7 +320,7 @@ function renderHistoryTable() {
   body.replaceChildren();
   if(!el("history-details").open) return;
   for(const record of [...series].reverse()) {
-    const source=record.source==="archive"?"Архив":record.source==="live"?"Онлайн":"—";
+    const source=({archive:"Архив",live:"Онлайн",logger:"Архив SmartLogger",mixed:"Онлайн и архив SmartLogger"})[record.source]||"—";
     row(body,[localDate(record.date)+" "+record.time,source,record.count==null?"—":record.count+"/6",fmt(record.kw,3)]);
   }
 }

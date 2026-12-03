@@ -1,0 +1,15 @@
+[Unit]
+Description=Reconcile JezSolar inverter history with SmartLogger exports
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=scada
+WorkingDirectory=/opt/solar_scada/jezsolar/current
+Environment=DJANGO_SETTINGS_MODULE=site_settings
+Environment=PYTHONPATH=/opt/solar_scada/jezsolar/current:/opt/solar_scada/app
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/solar_scada/venv/bin/python -m django reconcile_jezsolar
+NoNewPrivileges=yes
+UMask=0077
