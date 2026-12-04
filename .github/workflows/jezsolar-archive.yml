@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'dashboard/live.py'
+      - 'dashboard/report.py'
+      - 'dashboard/xlsx.py'
       - 'dashboard/templates/dashboard/live.html'
       - 'tools/jezsolar_archive.py'
       - 'tests/jezsolar_archive_smoke.py'

@@ -1,2 +1,4 @@
 """Excel export for the station history dashboard."""
-from .xlsx import workbook
+from .xlsx import SHEET, workbook
+
+__all__ = ["SHEET", "workbook"]
