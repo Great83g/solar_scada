@@ -1,0 +1,12 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Журнал аварий · JezSolar</title>{% include 'dashboard/navigation_style.html' %}{% include 'jezsolar_alarms/style.html' %}</head>
+<body>{% include 'dashboard/navigation.html' %}<main><div class="page-heading"><h1>Журнал аварий</h1><a href="{% url 'dashboard:alarm_journal' %}">Обновить</a></div>
+<p>JezSolar · время станции UTC+5</p>
+<div class="ja-state"><p>{% if stale %}<strong>Нет свежей проверки.</strong> {% endif %}Последняя проверка · {{ state.checked|date:"d.m.Y H:i:s"|default:"ожидается" }}</p>
+<p>Регистры Huawei · {{ covered }}/6</p>{% if unavailable %}<ul>{% for name,reason in unavailable %}<li>{{ name }} · {{ reason }}</li>{% endfor %}</ul>{% endif %}
+<p>Telegram · {% if state.telegram %}включён · ожидают отправки {{ pending }}{% if state.delivery_error %} · {{ state.delivery_error }}{% endif %}{% else %}не подключён{% endif %}</p></div>
+<section class="panel"><h2>Активные события · {{ active|length }}</h2><ul class="ja-list">
+{% for e in active %}<li>{% include 'jezsolar_alarms/event.html' %}{% if can_ack and not e.acknowledged %}<form action="{% url 'dashboard:alarm_ack' e.pk %}" method="post">{% csrf_token %}<button type="submit">Принял</button></form>{% endif %}</li>
+{% empty %}<li>В журнале нет открытых событий.</li>{% endfor %}</ul></section>
+<section class="panel"><h2>Завершённые события</h2><ul class="ja-list">{% for e in history %}<li>{% include 'jezsolar_alarms/event.html' %}<small>Закрыто {{ e.closed|date:"d.m.Y H:i:s" }} · длительность {{ e.opened|timesince:e.closed }}</small></li>{% empty %}<li>Завершённых событий пока нет.</li>{% endfor %}</ul>
+{% if history.has_other_pages %}<div class="ja-pages">{% if history.has_previous %}<a href="?page={{ history.previous_page_number }}">Назад</a>{% endif %}<span>{{ history.number }} / {{ history.paginator.num_pages }}</span>{% if history.has_next %}<a href="?page={{ history.next_page_number }}">Дальше</a>{% endif %}</div>{% endif %}</section></main></body></html>

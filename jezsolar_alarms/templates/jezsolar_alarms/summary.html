@@ -1,0 +1,7 @@
+<div data-alarm-result class="ja-band {% if major %}ja-critical{% elif active or stale or unavailable %}ja-caution{% endif %}" role="status">
+  <div><strong>{% if active %}Активные события · {{ active|length }}{% elif stale %}Нет свежей проверки аварий{% elif unavailable %}Контроль аварий неполный{% else %}Активных аварий нет{% endif %}</strong>
+  {% if active %}<ul>{% for incident in active|slice:":3" %}<li>{{ incident.device }} · {{ incident.title }}{% if incident.acknowledged %} · принято{% endif %}</li>{% endfor %}</ul>{% endif %}
+  <small>{% if stale %}Проверка устарела. {% endif %}Регистры Huawei · {{ covered }}/6{% if state.checked %} · {{ state.checked|date:"H:i:s" }} UTC+5{% endif %}</small></div>
+  <a href="{% url 'dashboard:alarm_journal' %}">Журнал аварий</a>
+  {% for incident in active %}{% if incident.unit %}<i hidden data-alarm-unit="{{ incident.unit }}" data-level="{{ incident.level }}"></i>{% endif %}{% endfor %}
+</div>

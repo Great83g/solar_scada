@@ -50,6 +50,7 @@ summary { cursor:pointer; color:var(--muted); }
 .inverter-dialog .chart { height:210px; }
 </style>
 {% include 'dashboard/navigation_style.html' %}
+{% include "dashboard/forecast_home_style.html" %}
 </head>
 <body data-api="{% url 'dashboard:data' %}" data-export="{% url 'dashboard:export_history' %}">
 {% include 'dashboard/navigation.html' %}
@@ -59,10 +60,11 @@ summary { cursor:pointer; color:var(--muted); }
 <div id="error" role="alert" hidden></div>
 <div class="kpi-grid" aria-label="Показатели JezSolar">
 <div class="kpi featured"><p class="kpi-label">Активная мощность</p><div class="kpi-number"><span id="power" class="value">—</span><span class="unit">кВт</span></div></div>
-<div class="kpi"><p class="kpi-label">Выработка за день замера</p><div class="kpi-number"><span id="energy" class="value">—</span><span class="unit">кВт·ч</span></div></div>
+{% include "dashboard/forecast_home_card.html" %}
 <div class="kpi"><p class="kpi-label">Солнечная иррадиация</p><div class="kpi-number"><span id="irradiance" class="value">—</span><span class="unit">Вт/м²</span></div></div>
 <div class="kpi"><p class="kpi-label">Температура воздуха</p><div class="kpi-number"><span id="air-temperature" class="value">—</span><span class="unit">°C</span></div></div>
 </div>
+{% include "jezsolar_alarms/home.html" %}
 <div class="analytics-grid">
 <section class="panel chart-panel">
 <div class="chart-head panel-heading">
@@ -96,7 +98,7 @@ summary { cursor:pointer; color:var(--muted); }
 <section class="panel weather-panel">
 <div class="panel-heading"><h2>Условия на станции</h2></div>
 <p id="meteo-stamp" class="muted">Нет данных</p>
-<div class="solar-scene" aria-hidden="true"><svg viewBox="0 0 320 150"><defs><linearGradient id="land" x2="0" y2="1"><stop stop-color="#e5eddd"/><stop offset="1" stop-color="#f3f6ef"/></linearGradient></defs><circle cx="256" cy="31" r="19" fill="#e7ef9c"/><path d="M0 96Q70 55 165 87T320 75V150H0Z" fill="url(#land)"/><path d="M0 124Q122 86 320 110" fill="none" stroke="#d5e0cd"/><g stroke="#648575" stroke-width="2"><path d="M56 113v12m80-21v14m48-35v14m80-21v14"/></g><g fill="#254f40" stroke="#8cab97" stroke-width="1.5"><path d="m41 75 86-10 31 35-93 14Z"/><path d="m168 48 78-6 29 34-85 10Z"/></g><g stroke="#819e89" stroke-width="1"><path d="m69 72 25 38m4-41 27 36M53 87l87-11m-76 23 88-12m40-41 26 36m1-38 27 36m-75-20 81-7m-71 19 83-8"/></g><path d="m0 143 320-19" stroke="#dae4d3"/></svg></div>
+{% include "dashboard/camera_card.html" %}
 <dl class="weather-values" id="meteo-summary" data-api="{% url 'dashboard:meteo_latest' %}"></dl>
 <a class="station-link" href="{% url 'dashboard:meteo' %}">Открыть метеостанцию</a>
 </section>
@@ -133,6 +135,7 @@ summary { cursor:pointer; color:var(--muted); }
 <div class="footer"><span>Местное время станции</span><span>Обновление экрана каждые 30 секунд</span></div>
 <noscript>Для отображения показаний включите JavaScript.</noscript>
 </main>
+{% include "dashboard/forecast_home_script.html" %}
 <dialog id="inverter-dialog" class="inverter-dialog" aria-labelledby="inverter-title">
 <div class="panel">
 <div class="panel-heading"><h2 id="inverter-title">Инвертор</h2><form method="dialog"><button>Закрыть</button></form></div>
@@ -326,6 +329,7 @@ function renderHistoryTable() {
 }
 el("history-details").addEventListener("toggle",renderHistoryTable);
 function render(data) {
+  updateStationPlan(data);
   el("error").hidden=true;
   stationToday=data.today;
   if(followToday) {

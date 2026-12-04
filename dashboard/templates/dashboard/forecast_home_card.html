@@ -1,0 +1,7 @@
+<div class="kpi energy-plan-card">
+  <div><p class="kpi-label">Выработка за день замера</p><div class="kpi-number"><span id="energy" class="value">—</span><span class="unit">кВт·ч</span></div></div>
+  <a class="daily-plan" id="daily-plan" href="{% url 'dashboard:forecast' %}" data-url="{% url 'dashboard:forecast' %}">
+    <p class="kpi-label">Общий прогноз <span aria-hidden="true">↗</span></p>
+    <div class="kpi-number"><span id="daily-plan-value" class="value">—</span><span class="unit">кВт·ч</span></div>
+  </a>
+</div>

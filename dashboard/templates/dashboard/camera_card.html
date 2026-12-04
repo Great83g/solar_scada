@@ -1,0 +1,111 @@
+<figure class="jez-camera" data-camera-url="{% url 'dashboard:camera_current' %}" style="margin:12px 0">
+  <a class="camera-open" hidden target="_blank" rel="noopener" title="Открыть снимок в полном размере">
+    <img class="camera-thumb" alt="Камера JezSolar — вид на солнечные панели" style="width:100%;height:auto;display:block;border-radius:8px">
+  </a>
+  <figcaption class="muted" style="margin-top:5px">Загрузка снимка…</figcaption>
+</figure>
+<form class="camera-actions" method="post" action="{% url 'dashboard:camera_manual' %}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0">
+  {% csrf_token %}
+  <button type="submit" disabled>Сделать снимок</button>
+  <a class="camera-other" hidden target="_blank" rel="noopener"></a>
+  <span role="status" aria-live="polite" class="muted camera-status"></span>
+</form>
+<dialog class="jez-camera-dialog" aria-label="Снимок станции JezSolar" style="width:min(1440px,94vw);max-height:92vh;box-sizing:border-box;padding:12px;border:1px solid #cad8cc;border-radius:10px">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px">
+    <span class="camera-caption"></span><form method="dialog"><button type="submit" autofocus>Закрыть</button></form>
+  </div>
+  <img class="camera-full" alt="Панели JezSolar в полном размере" style="display:block;max-width:100%;max-height:78vh;object-fit:contain;margin:auto">
+</dialog>
+<script>
+(() => {
+  const card = document.querySelector('.jez-camera');
+  const link = card.querySelector('.camera-open');
+  const thumb = card.querySelector('img');
+  const caption = card.querySelector('figcaption');
+  const dialog = document.querySelector('.jez-camera-dialog');
+  const form = document.querySelector('.camera-actions');
+  const button = form.querySelector('button');
+  const status = form.querySelector('.camera-status');
+  const otherLink = form.querySelector('.camera-other');
+  let nextKey, retryKey, busy = false, generation = 0, shown;
+  function show(photo) {
+    shown = photo;
+    if (photo) {
+      if (photo.id !== card.dataset.key) {
+        thumb.src = photo.thumb;
+        link.href = photo.full;
+        link.hidden = false;
+        card.dataset.key = photo.id;
+      }
+      caption.textContent = photo.caption;
+    } else {
+      link.hidden = true;
+      delete card.dataset.key;
+      caption.textContent = 'Ожидается снимок камеры';
+    }
+  }
+  function alternative(photo) {
+    otherLink.hidden = !photo;
+    if (photo) {
+      otherLink.href = photo.full;
+      otherLink.textContent = photo.caption;
+    }
+  }
+  async function refresh() {
+    if (busy) return;
+    const currentGeneration = generation;
+    try {
+      const response = await fetch(card.dataset.cameraUrl, {cache:'no-store'});
+      if (!response.ok) throw Error('camera');
+      const data = await response.json();
+      if (generation !== currentGeneration) return;
+      nextKey = data.next_key;
+      button.disabled = !nextKey;
+      show(data.photo);
+      alternative(data.other);
+    } catch {
+      if (!card.dataset.key) caption.textContent = 'Снимок временно недоступен';
+    }
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy || !nextKey) return;
+    busy = true;
+    ++generation;
+    retryKey = retryKey || nextKey;
+    button.disabled = true;
+    status.textContent = 'Получаем кадр…';
+    try {
+      const body = new URLSearchParams(new FormData(form));
+      body.set('key', retryKey);
+      const res = await fetch(form.action, {method:'POST', body, mode:'same-origin', cache:'no-store'});
+      if (res.redirected || res.status === 403) throw Error('Обновите страницу и войдите в SCADA.');
+      const data = await res.json();
+      if (data.next_key) { nextKey = data.next_key; retryKey = null; }
+      if (!res.ok || !data.photo) throw Error(data.error || 'Снимок не получен.');
+      if (shown && shown.kind === 'morning') alternative(shown);
+      show(data.photo);
+      status.textContent = 'Снимок сохранён';
+    } catch (error) {
+      status.textContent = error instanceof TypeError || error instanceof SyntaxError
+        ? 'Связь прервалась. Нажмите повторно, чтобы проверить снимок.' : error.message;
+    } finally {
+      busy = false;
+      button.disabled = !nextKey;
+    }
+  });
+  link.addEventListener('click', e => {
+    if (!dialog.showModal || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    dialog.querySelector('.camera-full').src = link.href;
+    dialog.querySelector('.camera-caption').textContent = caption.textContent;
+    dialog.showModal();
+  });
+  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
+  async function poll() {
+    try { if (!document.hidden) await refresh(); }
+    finally { setTimeout(poll, 60000); }
+  }
+  poll();
+})();
+</script>

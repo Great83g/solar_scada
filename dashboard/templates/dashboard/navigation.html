@@ -4,6 +4,8 @@
   <nav aria-label="Разделы панели">
     <a class="nav-link" href="{% url 'dashboard:home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>Станция JezSolar</a>
     <a class="nav-link" href="{% url 'dashboard:meteo' %}"{% if request.resolver_match.url_name == 'meteo' %} aria-current="page"{% endif %}>Метеостанция</a>
+    <a class="nav-link" href="{% url 'dashboard:forecast' %}"{% if request.resolver_match.url_name == 'forecast' %} aria-current="page"{% endif %}>Прогнозирование</a>
+    <a class="nav-link" href="{% url 'dashboard:alarm_journal' %}"{% if request.resolver_match.url_name == 'alarm_journal' %} aria-current="page"{% endif %}>Журнал аварий</a>
   </nav>
 </aside>
 <header class="topbar"><span>Мониторинг / JezSolar</span><span>Время станции · UTC+5</span></header>

@@ -20,6 +20,7 @@ ALLOWED_HOSTS = [
 ]
 
 INSTALLED_APPS = [
+    "operator_plan",
     "daphne",
     "django.contrib.admin",
     "django.contrib.auth",

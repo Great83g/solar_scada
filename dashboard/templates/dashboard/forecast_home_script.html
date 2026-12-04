@@ -1,0 +1,36 @@
+<script>
+const updateStationPlan = (() => {
+  const link = document.getElementById('daily-plan');
+  const label = document.getElementById('daily-plan-value');
+  const format = new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+  let dayShown, nextCheck = 0, ticket = 0;
+  return async function(data) {
+    const stamp = String(data.latest || '').split(/[ T]/)[0];
+    const day = /^\d{2}\.\d{2}\.\d{4}$/.test(stamp) ? stamp.split('.').reverse().join('-') :
+                /^\d{4}-\d{2}-\d{2}$/.test(stamp) ? stamp : data.today;
+    if (!day) return;
+    if (day === dayShown && Date.now() < nextCheck) return;
+    const id = ++ticket;
+    if (day !== dayShown) { label.textContent = '—'; link.removeAttribute('title'); }
+    dayShown = day;
+    nextCheck = Date.now() + 60000;
+    const url = new URL(link.dataset.url, location.href);
+    url.searchParams.set('date',day);
+    link.href = url.href;
+    url.searchParams.set('summary','1');
+    try {
+      const response = await fetch(url, {cache:'no-store', headers:{Accept:'application/json'}});
+      if (!response.ok) throw Error();
+      const result = await response.json();
+      if (id !== ticket) return;
+      if (result.day !== day) throw Error();
+      label.textContent = result.total_kwh == null ? '—' : format.format(Number(result.total_kwh));
+      link.title = day + ' · ' + (result.hours ? 'План на ' + result.hours + ' из 24 ч' : 'Пока нет прогноза');
+    } catch {
+      if (id !== ticket) return;
+      label.textContent = '—'; link.title = 'Прогноз временно недоступен';
+      nextCheck = Date.now() + 10000;
+    }
+  };
+})();
+</script>

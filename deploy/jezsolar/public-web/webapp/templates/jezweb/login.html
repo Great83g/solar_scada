@@ -1,0 +1,7 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Вход · JezSolar</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f6f7f4;color:#23362f;font:16px/1.45 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}main{width:min(92vw,370px);background:white;padding:28px;border:1px solid #dbe2d9;border-radius:12px}h1{font-size:26px;margin:0 0 20px}label{display:block;margin:12px 0 4px}input,button{width:100%;font:inherit;padding:10px;border-radius:6px;border:1px solid #aab8aa}button{margin-top:20px;background:#285641;color:white;cursor:pointer}p{color:#922f23}</style></head>
+<body><main><h1>Вход в JezSolar</h1><form method="post">{% csrf_token %}<input name="next" type="hidden" value="{{ next }}">
+<label for="login">Логин SCADA</label><input id="login" name="username" autocomplete="username" required>
+<label for="password">Пароль</label><input id="password" type="password" name="password" autocomplete="current-password" required>
+<label for="otp">Код из приложения-аутентификатора</label><input id="otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+{% if error %}<p role="alert">Проверьте логин, пароль и текущий шестизначный код.</p>{% endif %}<button type="submit">Войти</button></form></main></body></html>

@@ -1,0 +1,144 @@
+<script>
+(() => {
+  const canvas = document.querySelector('#plot');
+  if (!canvas) return;
+  const {daylightHours: [startHour, endHour], plan, actual, sunPlan, sunActual, hourlyActual, hourlySunActual} = JSON.parse(document.querySelector('#series').textContent);
+  const tip = document.querySelector('#tip'), ctx = canvas.getContext('2d');
+  const showPlan = document.querySelector('#show-sun-plan'), showActual = document.querySelector('#show-sun-actual');
+  const fmt = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2});
+  const green = '#17745a', blue = '#4a69a8', orange = '#b75a13', berry = '#a3304a';
+  const top = 32, left = 48, right = 51;
+  const stepButtons = document.querySelectorAll('.history-step button');
+  const factLabel = document.querySelector('#chart-fact-label');
+  let hourly = false;
+  let selected = null;
+
+  function scale(values) {
+    const real = values.filter(Number.isFinite);
+    const high = Math.max(1, ...real), low = Math.min(0, ...real);
+    const rough = (high - low) / 4, base = 10 ** Math.floor(Math.log10(rough));
+    const step = [1, 2, 2.5, 5, 10].find(n => n * base >= rough) * base;
+    const min = Math.floor(low / step) * step, max = Math.ceil(high / step) * step;
+    return {min, max, step, y: v => top + (max - v) / (max - min) * (canvas.clientHeight - top - 30)};
+  }
+
+  const x = slot => left + (slot / 6 - startHour) / (endHour - startHour) * (canvas.clientWidth - left - right);
+  function line(values, stride, axis, color, dashed, shade) {
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dashed ? [5,4] : []);
+    for (let i = startHour*6/stride; i < Math.min(values.length, endHour*6/stride);) {
+      if (!Number.isFinite(values[i])) { i++; continue; }
+      const first = i, path = new Path2D();
+      path.moveTo(x(i*stride), axis.y(values[i]));
+      while (++i < Math.min(values.length, endHour*6/stride) && Number.isFinite(values[i])) path.lineTo(x(i*stride), axis.y(values[i]));
+      if (shade) {
+        const area = new Path2D(path);
+        area.lineTo(x((i-1)*stride), axis.y(0)); area.lineTo(x(first*stride),axis.y(0)); area.closePath();
+        ctx.fillStyle = shade; ctx.fill(area);
+      }
+      ctx.stroke(path);
+      if (first === i-1 || dashed || hourly) {
+        ctx.fillStyle = color;
+        for (let j = first; j < i; j++) {
+          ctx.beginPath(); ctx.arc(x(j*stride),axis.y(values[j]),2,0,2*Math.PI); ctx.fill();
+        }
+      }
+    }
+    ctx.setLineDash([]);
+  }
+  function steppedPlan(power) {
+    ctx.strokeStyle=blue; ctx.lineWidth=2; ctx.setLineDash([6,4]); ctx.beginPath();
+    plan.forEach((v,hr) => {
+      if (hr < startHour || hr >= endHour || !Number.isFinite(v)) return;
+      if (hr === startHour || !Number.isFinite(plan[hr-1])) ctx.moveTo(x(hr*6),power.y(v)); else ctx.lineTo(x(hr*6),power.y(v));
+      ctx.lineTo(x((hr+1)*6),power.y(v));
+    });
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  function draw() {
+    const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+    if (!w || !h) return;
+    canvas.width = Math.round(w*dpr); canvas.height = Math.round(h*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0); ctx.font = '12px system-ui'; ctx.lineJoin = 'round';
+    const measuredPower = hourly ? hourlyActual : actual;
+    const measuredSun = hourly ? hourlySunActual : sunActual;
+    const stride = hourly ? 6 : 1;
+    const power = scale([...plan.slice(startHour,endHour), ...measuredPower.slice(startHour*6/stride,endHour*6/stride)]);
+    const sun = scale([...(showPlan.checked ? sunPlan.slice(startHour,endHour) : []), ...(showActual.checked ? measuredSun.slice(startHour*6/stride,endHour*6/stride) : [])]);
+    const hasSun = (showPlan.checked && sunPlan.some(Number.isFinite)) || (showActual.checked && measuredSun.some(Number.isFinite));
+    ctx.textAlign = 'right'; ctx.fillStyle = '#52635b'; ctx.fillText('кВт',left-6,13);
+    for (let tick = power.min; tick <= power.max; tick += power.step) {
+      const yy = power.y(tick);
+      ctx.strokeStyle='#e4eae5'; ctx.beginPath(); ctx.moveTo(left,yy); ctx.lineTo(x(endHour*6),yy); ctx.stroke();
+      ctx.fillText(fmt.format(tick),left-6,yy+4);
+    }
+    if (hasSun) {
+      ctx.textAlign='left'; ctx.fillStyle='#93551e'; ctx.fillText('Вт/м²',x(endHour*6)+5,13);
+      for (let tick = sun.min; tick <= sun.max; tick += sun.step) ctx.fillText(fmt.format(tick),x(endHour*6)+5,sun.y(tick)+4);
+    }
+    ctx.fillStyle='#52635b'; ctx.textAlign='center';
+    for (let hr=startHour; hr<=endHour; hr+=w<530?4:w<1000?2:1) ctx.fillText(String(hr).padStart(2,'0')+':00',x(hr*6),h-6);
+    const wash=ctx.createLinearGradient(0,top,0,power.y(0));
+    wash.addColorStop(0,'rgba(29,138,99,.22)'); wash.addColorStop(1,'rgba(29,138,99,.02)');
+    line(measuredPower,stride,power,green,false,wash);
+    if (hourly) line(plan,6,power,blue,true);
+    else steppedPlan(power);
+    if (showPlan.checked) line(sunPlan,6,sun,orange,true);
+    if (showActual.checked) line(measuredSun,stride,sun,berry,false);
+    if (!hasSun && !plan.some(Number.isFinite) && !measuredPower.some(Number.isFinite)) {
+      ctx.fillStyle = '#59685f'; ctx.textAlign = 'center';
+      ctx.fillText(hourly ? 'Пока нет полных часов' : 'Нет значений за 10 минут', w/2, h/2);
+    }
+    if (selected === null) { tip.hidden=true; return; }
+    const at=x(selected), hr=Math.floor(selected/6);
+    ctx.beginPath(); ctx.lineWidth=1; ctx.strokeStyle='#728778'; ctx.moveTo(at,top); ctx.lineTo(at,h-30); ctx.stroke();
+    const value=(v,unit) => Number.isFinite(v) ? fmt.format(v)+' '+unit : 'нет данных';
+    const hourText = h => String(h).padStart(2,'0')+':00';
+    const clock = hourly ? hourText(hr)+'–'+hourText(hr+1) :
+                  String(hr).padStart(2,'0')+':'+String(selected%6*10).padStart(2,'0');
+    const index = hourly ? hr : selected;
+    const entries=[clock+' · UTC+5','Прогноз мощности   '+value(plan[hr],'кВт'),'SmartLogger   '+value(measuredPower[index],'кВт')];
+    if (showPlan.checked) entries.push('InTech · '+String(hr).padStart(2,'0')+':00   '+value(sunPlan[hr],'Вт/м²'));
+    if (showActual.checked) entries.push('Ammonit   '+value(measuredSun[index],'Вт/м²'));
+    tip.textContent=entries.join('\n'); tip.hidden=false;
+    tip.style.left=Math.max(0,Math.min(w-tip.offsetWidth,at+10))+'px'; tip.style.top='23px';
+  }
+  for (const toggle of [showPlan,showActual]) {
+    try { toggle.checked = sessionStorage.getItem(toggle.id) !== 'false'; } catch {}
+    toggle.addEventListener('change',() => {
+      try { sessionStorage.setItem(toggle.id,String(toggle.checked)); } catch {}
+      draw();
+    });
+  }
+  function setStep(step) {
+    hourly = step === '60';
+    for (const button of stepButtons) button.setAttribute('aria-pressed', String(button.dataset.step === step));
+    factLabel.textContent = hourly ? 'Факт SmartLogger · средняя за час' : 'Факт SmartLogger · 10 минут';
+    selected = null;
+    draw();
+  }
+  let initialStep = '10';
+  try { if (localStorage.getItem('jezsolar.forecast.step') === '60') initialStep = '60'; } catch {}
+  for (const button of stepButtons) button.addEventListener('click', () => {
+    const step = button.dataset.step;
+    try { localStorage.setItem('jezsolar.forecast.step',step); } catch {}
+    setStep(step);
+  });
+  canvas.addEventListener('pointermove', e => {
+    const slot = (e.clientX-canvas.getBoundingClientRect().left-left)/(x(endHour*6)-left)*(endHour-startHour)*6 + startHour*6;
+    selected = hourly ? 6*Math.min(endHour-1,Math.max(startHour,Math.floor(slot/6))) :
+                        Math.min(endHour*6-1,Math.max(startHour*6,Math.round(slot)));
+    draw();
+  });
+  function clear() { selected=null; draw(); }
+  canvas.addEventListener('pointerleave', clear); canvas.addEventListener('blur', clear);
+  canvas.addEventListener('keydown', e => {
+    if (!['ArrowLeft','ArrowRight','Escape'].includes(e.key)) return;
+    e.preventDefault(); if (e.key === 'Escape') return clear();
+    const stride = hourly ? 6 : 1;
+    selected = selected === null ? startHour*6 : Math.max(startHour*6, Math.min(endHour*6-stride, selected+(e.key==='ArrowRight'?stride:-stride)));
+    draw();
+  });
+  new ResizeObserver(draw).observe(canvas); setStep(initialStep);
+})();
+</script>

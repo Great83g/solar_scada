@@ -1,0 +1,3 @@
+<strong>{{ e.device }} · {{ e.title }}</strong>
+<p>{{ e.details }}</p><small><span class="ja-label {{ e.level }}">{% if e.level == 'major' %}Требует внимания{% elif e.level == 'minor' %}Малая авария{% else %}Предупреждение{% endif %}</span> · начало {{ e.opened|date:"d.m.Y H:i:s" }}</small>
+{% if e.acknowledged %}<small>Принял {{ e.operator }} · {{ e.acknowledged|date:"d.m.Y H:i:s" }}</small>{% endif %}
