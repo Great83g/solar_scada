@@ -1,10 +1,14 @@
 """Exercise history selection and export with a fixed station clock and sample responses."""
 import json
 import re
-from pathlib import Path
+from types import SimpleNamespace
 from shutil import which
 from urllib.parse import parse_qsl, urlsplit
 
+import django
+from django.conf import settings
+from django.test import RequestFactory
+from django.urls import include, path, reverse
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -29,19 +33,22 @@ def check_hour_axis(page, last_slot):
 
 
 def check_history(browser):
-    template = Path("dashboard/templates/dashboard/live.html").read_text(encoding="utf-8")
-    html = template.replace("{% url 'dashboard:data' %}", "/data/").replace(
-        "{% url 'dashboard:export_history' %}", "/export/"
-    )
+    from dashboard.live import overview
+
+    request = RequestFactory().get("/")
+    request.user = SimpleNamespace(is_authenticated=True)
+    html = overview(request).content.decode("utf-8")
+    data_path = reverse("dashboard:data")
+    export_path = reverse("dashboard:export_history")
     page = browser.new_page(timezone_id="Pacific/Honolulu")
     today = "2026-12-03"
     requests = []
 
     def respond(route):
         url = urlsplit(route.request.url)
-        if url.path == "/export/":
+        if url.path == export_path:
             route.fulfill(status=204)
-        elif url.path == "/data/":
+        elif url.path == data_path:
             params = dict(parse_qsl(url.query))
             requests.append(params)
             first, last = params.get("from", today), params.get("to", today)
@@ -58,8 +65,10 @@ def check_history(browser):
                 "interval_minutes": interval, "devices": [], "count": 0,
                 "energy_hours": 0, "energy_expected_hours": 24, "history": history,
             })
-        else:
+        elif url.path == "/":
             route.fulfill(body=html, content_type="text/html")
+        else:
+            route.fulfill(status=404)
 
     page.route("http://scada.test/**", respond)
     page.goto("http://scada.test/")
@@ -88,12 +97,12 @@ def check_history(browser):
     selected("2026-11-01")
     check_hour_axis(page, "23:50")
     today = "2026-12-04"
-    with page.expect_response("**/data/**"):
+    with page.expect_response(lambda response: urlsplit(response.url).path == data_path):
         page.clock.fast_forward(30000)
     selected("2026-11-01")
     day_params = {"from": "2026-11-01", "to": "2026-11-01", "interval": "10"}
     assert requests[-1] == day_params
-    with page.expect_request("**/export/**") as exported:
+    with page.expect_request(lambda request: urlsplit(request.url).path == export_path) as exported:
         page.locator("#export").click()
     assert dict(parse_qsl(urlsplit(exported.value.url).query)) == day_params
 
@@ -120,6 +129,14 @@ def check_history(browser):
 
 
 if __name__ == "__main__":
+    settings.configure(
+        SECRET_KEY="test",
+        ROOT_URLCONF=__name__,
+        INSTALLED_APPS=["dashboard", "operator_plan", "jezsolar_alarms"],
+        TEMPLATES=[{"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True}],
+    )
+    django.setup()
+    urlpatterns = [path("", include("dashboard.urls"))]
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("google-chrome"))
         try:
