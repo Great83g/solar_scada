@@ -13,6 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 def check_hour_axis(page, last_slot):
+    desktop = page.viewport_size
     chart = page.locator("#chart")
     times = chart.locator("text").filter(has_text=re.compile(r"^\d\d:00$"))
     expect(times).to_have_text([f"{hour:02d}:00" for hour in range(25)])
@@ -28,7 +29,7 @@ def check_hour_axis(page, last_slot):
     expect(times).not_to_have_count(25)
     boxes = [label.bounding_box() for label in times.all()]
     assert all(a["x"] + a["width"] < b["x"] for a, b in zip(boxes, boxes[1:]))
-    page.set_viewport_size({"width": 1280, "height": 760})
+    page.set_viewport_size(desktop)
     expect(times).to_have_count(25)
 
 
@@ -40,7 +41,7 @@ def check_history(browser):
     html = overview(request).content.decode("utf-8")
     data_path = reverse("dashboard:data")
     export_path = reverse("dashboard:export_history")
-    page = browser.new_page(timezone_id="Pacific/Honolulu")
+    page = browser.new_page(timezone_id="Pacific/Honolulu", viewport={"width": 1920, "height": 1080})
     today = "2026-12-03"
     requests = []
 
