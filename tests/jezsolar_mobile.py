@@ -73,8 +73,9 @@ class PhoneBrowser(LiveServerTestCase):
         otp.init(settings.OTP_FILE)
         otp.store(settings.OTP_FILE, user.pk, secret, 0)
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=which("google-chrome"))
-            ctx = browser.new_context(viewport={"width":375, "height":812}, has_touch=True)
+            # Chrome permits app installation in a regular profile.
+            ctx = pw.chromium.launch_persistent_context(Path(TEMP.name) / "chrome", executable_path=which("google-chrome"),
+                viewport={"width":375, "height":812}, has_touch=True)
             page = ctx.new_page()
             page.goto(self.live_server_url + "/")
             expect(page.locator("#otp")).to_be_visible()
@@ -87,7 +88,8 @@ class PhoneBrowser(LiveServerTestCase):
             self.assertEqual(cdp.send("Page.getInstallabilityErrors")["installabilityErrors"], [])
 
             # iOS manual installation path remains visible without a native install event.
-            ios = browser.new_context(viewport={"width":390,"height":844}, user_agent="iPhone Safari")
+            ios = pw.chromium.launch_persistent_context(Path(TEMP.name) / "ios-ui", executable_path=which("google-chrome"),
+                viewport={"width":390,"height":844}, user_agent="iPhone Safari")
             ios.add_init_script("window.addEventListener('beforeinstallprompt', e => e.stopImmediatePropagation())")
             safari = ios.new_page()
             safari.goto(self.live_server_url + "/login/")
@@ -137,7 +139,7 @@ class PhoneBrowser(LiveServerTestCase):
             expect(page.locator("#otp")).to_be_visible()
             page.goto(self.live_server_url + "/")
             expect(page.locator("#otp")).to_be_visible()
-            browser.close()
+            ctx.close()
 
 
 if __name__ == "__main__":
