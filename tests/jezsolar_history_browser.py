@@ -47,12 +47,21 @@ def check_history(browser):
     page = browser.new_page(timezone_id="Pacific/Honolulu", viewport={"width": 1920, "height": 1080})
     today = "2026-12-03"
     requests = []
+    server_date = {"Date": "Thu, 03 Dec 2026 08:10:01 GMT"}
+    station_stamp = "03.12.2026 13:10:01"
+    meteo_stamp = "2026-12-03T13:10:01+05:00"
+    poll_failed = False
 
     def respond(route):
         url = urlsplit(route.request.url)
         if url.path == export_path:
             route.fulfill(status=204)
+        elif url.path == reverse("dashboard:meteo_latest"):
+            route.fulfill(headers=server_date, json={"channels": [{"register": 100, "value": 0, "observed": meteo_stamp}]})
         elif url.path == data_path:
+            if poll_failed:
+                route.fulfill(status=503, json={"error": "Обновление недоступно"})
+                return
             params = dict(parse_qsl(url.query))
             requests.append(params)
             first, last = params.get("from", today), params.get("to", today)
@@ -64,9 +73,10 @@ def check_history(browser):
             ]
             if last != first:
                 history.append(dict(history[-1], date=last))
-            route.fulfill(json={
+            route.fulfill(headers=server_date, json={
                 "today": today, "date_from": first, "date_to": last,
-                "interval_minutes": interval, "devices": [], "count": 0,
+                "interval_minutes": interval, "latest": station_stamp, "stale": False, "count": 5,
+                "devices": [{"id": i, "last_response": station_stamp, "fresh": True, "kw": 0} for i in range(1, 6)],
                 "energy_hours": 0, "energy_expected_hours": 24, "history": history,
             })
         elif url.path == "/":
@@ -82,6 +92,25 @@ def check_history(browser):
     expect(page.locator(".sidebar")).not_to_contain_text("Academ-ai")
     expect(page.locator(".kpi.featured")).to_have_css("background-color", "rgb(231, 241, 253)")
     expect(page.locator("#chart path").first).to_have_css("stroke", "rgb(57, 113, 175)")
+    online = page.locator("#equipment .connection.good")
+    expect(online).to_have_count(7)  # Five inverters, SmartLogger and Ammonit.
+    expect(online.first).to_have_text("На связи")
+    expect(online.first).to_have_css("font-weight", "700")
+    expect(online.first).to_have_css("animation-name", "equipment-online-pulse")
+    expect(page.locator('[data-unit="6"] .connection')).to_have_css("animation-name", "none")
+    page.emulate_media(reduced_motion="reduce")
+    expect(online.first).to_have_css("animation-name", "none")
+    page.emulate_media(reduced_motion="no-preference")
+    meteo_stamp = "2026-12-03T12:50:01+05:00"
+    page.evaluate("refreshMeteoCard()")
+    expect(page.locator("#ammonit-connection")).to_have_text("Нет свежих данных")
+    expect(online).to_have_count(6)
+    poll_failed = True
+    page.evaluate("refresh()")
+    expect(online).to_have_count(0)
+    poll_failed = False
+    page.evaluate("refresh()")
+    expect(page.locator("#smartlogger-connection")).to_have_text("На связи")
     # Existing operators can have old dates saved by the previous version.
     page.evaluate("(prefs) => localStorage.setItem('jezsolar.history', prefs)", json.dumps({
         "from": "2026-12-02", "to": today, "followToday": False, "interval": 60,

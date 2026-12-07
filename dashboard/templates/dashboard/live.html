@@ -51,6 +51,7 @@ summary { cursor:pointer; color:var(--muted); }
 </style>
 {% include 'dashboard/navigation_style.html' %}
 {% include "dashboard/forecast_home_style.html" %}
+{% include "dashboard/equipment_connection.html" %}
 </head>
 <body data-api="{% url 'dashboard:data' %}" data-export="{% url 'dashboard:export_history' %}">
 {% include 'dashboard/navigation.html' %}
@@ -122,12 +123,14 @@ summary { cursor:pointer; color:var(--muted); }
 <img class="equipment-photo" src="{% url 'dashboard:smartlogger_photo' %}" width="80" height="56" alt="">
 <p class="muted">Последний опрос инверторов</p>
 <span id="smartlogger-poll">—</span>
+<span id="smartlogger-connection" class="connection warning">Нет свежих данных</span>
 </article>
 <article class="equipment-card source-card">
 <strong>Ammonit</strong>
 <img class="equipment-photo" src="{% url 'dashboard:ammonit_photo' %}" width="80" height="56" alt="">
 <p class="muted">Последний опрос метеостанции</p>
 <time id="ammonit-poll">—</time>
+<span id="ammonit-connection" class="connection warning">Нет свежих данных</span>
 </article>
 </div>
 <div class="scroll"><table><thead><tr><th>Инвертор</th><th>Время замера</th><th>Мощность, кВт</th><th>За сутки, кВт·ч</th><th>Всего, кВт·ч</th></tr></thead><tbody id="devices"></tbody></table></div>
@@ -328,7 +331,7 @@ function renderHistoryTable() {
   }
 }
 el("history-details").addEventListener("toggle",renderHistoryTable);
-function render(data) {
+function render(data, serverNow) {
   updateStationPlan(data);
   el("error").hidden=true;
   stationToday=data.today;
@@ -347,7 +350,8 @@ function render(data) {
   else status("Свежие данные","good");
   el("devices").replaceChildren();
   data.devices.forEach(d=>row(el("devices"),[d.name,d.time||"—",fmt(d.kw,3),fmt(d.daily,2),fmt(d.total,2)]));
-  updateEquipment(data.devices);
+  updateEquipment(data.devices, serverNow);
+  showEquipmentConnection(el("smartlogger-connection"), data.count > 0 && data.stale === false ? data.latest : null, serverNow);
   el("smartlogger-poll").textContent=data.latest||"—";
   el("metric").textContent=intervalMinutes===60 ? "Средняя мощность за час по счётчикам, кВт" : "Активная мощность, кВт · архив по двум замерам, онлайн по одному";
   const complete=data.energy_hours===data.energy_expected_hours;
@@ -382,13 +386,14 @@ async function refresh() {
       const reason=await result.json().catch(()=>({}));
       throw new Error(reason.error||"Сервер не вернул показания.");
     }
-    const data=await result.json(); if(mine===revision) render(data);
+    const data=await result.json(); if(mine===revision) render(data, Date.parse(result.headers.get("Date")) || Date.now());
   } catch(err) {
     if(mine!==revision) return;
     status("Нет обновления","warning");
     el("error").hidden=false; el("error").textContent=err.message;
     el("devices").replaceChildren(); el("history").replaceChildren();
     updateEquipment([]);
+    showEquipmentConnection(el("smartlogger-connection"), null);
     for(const k of ["power","energy","count","latest","history-energy"]) el(k).textContent="—";
     el("energy-label").textContent="Выработка за период"; el("export").disabled=true; series=[]; draw(series); el("empty").textContent="История временно недоступна.";
   }
@@ -440,15 +445,13 @@ for(const id of ["from","to"]) el(id).addEventListener("change",()=>{
 el("export").addEventListener("click",()=>{if(reportUrl) location.href=reportUrl;});
 window.addEventListener("resize",()=>{if(series.length) draw(series);});
 const equipment = new Map([...el("equipment").querySelectorAll("[data-unit]")].map(button=>[Number(button.dataset.unit),button]));
-function updateEquipment(devices) {
+function updateEquipment(devices, serverNow) {
   const readings=new Map(devices.map(device=>[device.id,device]));
   for(const [id,button] of equipment) {
     const device=readings.get(id);
     const fresh=device?.fresh===true;
     const status=button.querySelector(".connection");
-    status.textContent=fresh?"На связи":"Нет свежих данных";
-    status.classList.toggle("good",fresh);
-    status.classList.toggle("warning",!fresh);
+    showEquipmentConnection(status, fresh ? device.last_response : null, serverNow);
     button.querySelector(".inverter-power").textContent=fresh?fmt(device.kw,3)+" кВт":"—";
     if(device) button.querySelector(".answer-time").textContent="Последний ответ: "+(device.last_response||"—");
   }
@@ -520,14 +523,18 @@ for(const button of equipment.values()) {
 el("inverter-date").addEventListener("change",loadInverterDay);
 el("inverter-dialog").addEventListener("close",()=>{inverterRevision++;});
 window.addEventListener("resize",()=>{if(el("inverter-dialog").open) drawInverter();});
+let meteoRevision = 0;
 async function refreshMeteoCard() {
+  const mine = ++meteoRevision;
   const summary=el("meteo-summary");
   try {
     const response=await fetch(summary.dataset.api,{cache:"no-store"});
     if(!response.ok) throw new Error();
     const {channels}=await response.json();
+    if (mine !== meteoRevision) return;
     const stamp=channels.reduce((latest,channel)=>
       channel.observed && (!latest || channel.observed>latest)?channel.observed:latest,null);
+    showEquipmentConnection(el("ammonit-connection"), stamp, Date.parse(response.headers.get("Date")) || Date.now());
     el("ammonit-poll").textContent=stamp?stamp.slice(0,19).replace("T"," "):"—";
     if(stamp) el("ammonit-poll").dateTime=stamp; else el("ammonit-poll").removeAttribute("datetime");
     el("meteo-stamp").textContent=stamp
@@ -550,6 +557,8 @@ async function refreshMeteoCard() {
       summary.append(block);
     }
   } catch {
+    if (mine !== meteoRevision) return;
+    showEquipmentConnection(el("ammonit-connection"), null);
     summary.replaceChildren();
     for(const id of ["irradiance","air-temperature"]) {
       el(id).textContent="—";

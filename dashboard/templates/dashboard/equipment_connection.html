@@ -1,0 +1,44 @@
+<style>
+#equipment .connection.good {
+  color: #075b34;
+  font-weight: 700;
+}
+#equipment .connection.good::before {
+  content: "";
+  display: inline-block;
+  width: .52em;
+  height: .52em;
+  margin-right: .45em;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: .08em;
+}
+@keyframes equipment-online-pulse {
+  0%, 100% { color: #075b34; }
+  50% { color: #228049; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #equipment .connection.good { animation: equipment-online-pulse 2s ease-in-out infinite; }
+}
+</style>
+<script>
+const showEquipmentConnection = (() => {
+  const timers = new WeakMap();
+  const maxAge = 15 * 60 * 1000;
+  return function(label, observed, serverNow = Date.now()) {
+    // SmartLogger uses station time (UTC+5); Ammonit returns ISO with its offset.
+    const iso = typeof observed === "string" ? observed.replace(
+      /^(\d{2})\.(\d{2})\.(\d{4}) (\d{2}:\d{2}:\d{2})$/, "$3-$2-$1T$4+05:00"
+    ) : "";
+    const age = serverNow - Date.parse(iso);
+    const online = age >= 0 && age < maxAge;
+    clearTimeout(timers.get(label));
+    label.textContent = online ? "На связи" : "Нет свежих данных";
+    label.classList.toggle("good", online);
+    label.classList.toggle("warning", !online);
+    if (online) {
+      timers.set(label, setTimeout(() => showEquipmentConnection(label, null), maxAge - age));
+    }
+  };
+})();
+</script>
