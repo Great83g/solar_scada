@@ -100,7 +100,8 @@ def sync(now=None, full=False):
 def summary(start, end, now):
     through = min(end, now.astimezone(live.LOCAL).replace(minute=0, second=0, microsecond=0))
     try:
-        first_day = (GridFactor.objects.filter(valid_from__lte=(end - timedelta(days=1)).date())
+        last_day = (end.astimezone(live.LOCAL) - timedelta(microseconds=1)).date()
+        first_day = (GridFactor.objects.filter(valid_from__lte=last_day)
                      .order_by("valid_from").values_list("valid_from", flat=True).first())
         eligibility = Q(hour__gte=datetime.combine(first_day, time.min, live.LOCAL)) if first_day else Q(hour__isnull=True)
         totals = EmissionHour.objects.filter(hour__gte=start, hour__lt=through).aggregate(
