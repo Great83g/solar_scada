@@ -22,6 +22,7 @@ if os.getenv("PGHOST"):
 settings.configure(SECRET_KEY="local-test-only", ROOT_URLCONF="webapp.urls", TIME_ZONE="Asia/Almaty", USE_TZ=True,
     DATABASES={"default": db}, MIGRATION_MODULES={} if os.getenv("PGHOST") else {"dashboard": None},
     DEFAULT_AUTO_FIELD="django.db.models.BigAutoField",
+    STATIC_URL="/static/", MEDIA_URL="/media/",
     ALLOWED_HOSTS=["testserver", "localhost"], OTP_FILE=TEMP.name + "/devices.sqlite3",
     INSTALLED_APPS=["django.contrib.auth", "django.contrib.sessions", "django.contrib.contenttypes", "dashboard",
                     "operator_plan", "jezsolar_camera", "jezsolar_alarms"],
@@ -55,7 +56,7 @@ class PublicMobile(TestCase):
                           ("/mobile/app.css", "text/css")):
             response = self.client.get(url)
             self.assertEqual(response["Content-Type"], mime)
-            response.close()
+            self.assertTrue(b"".join(response.streaming_content))
 
         user = get_user_model().objects.create_user("test_operator")
         self.client.force_login(user)
