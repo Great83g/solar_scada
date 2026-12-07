@@ -13,7 +13,7 @@
 .history-form { justify-content:flex-start; }
 canvas { width:100%; height:clamp(204px,24vw,340px); display:block; touch-action:pan-y; }
 .plot { position:relative; }
-#indicator { position:absolute; top:18px; bottom:29px; width:1px; background:#718477; pointer-events:none; }
+#indicator { position:absolute; top:18px; bottom:29px; width:1px; background:#74899d; pointer-events:none; }
 output { white-space:pre-line; display:block; min-height:3em; }
 @media(max-width:1000px) { .cards { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media(max-width:620px) { .cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
@@ -143,10 +143,10 @@ function setup(data) {
   const left=48, right=width-55, bottom=height-29, top=18;
   const x=stamp=>left+(stamp-from)/(to-from)*(right-left);
   const groups=[
-    {key:"statistics", color:"#3e704e", rows:[]},
-    {key:"source", color:"#3e704e", rows:[]},
+    {key:"statistics", color:"#3971af", rows:[]},
+    {key:"source", color:"#3971af", rows:[]},
     {key:"live", color:"#a36828", rows:[]},
-    {key:"power", color:"#275e94", rows:data.power},
+    {key:"power", color:"#65519d", rows:data.power},
   ];
   const groupMap=new Map(groups.map(group=>[group.key,group.rows]));
   data.rows.forEach(row=>groupMap.get(row.source).push(row));
@@ -159,10 +159,10 @@ function setup(data) {
   };
   const [min,max]=bounds(data.rows), [minPower,maxPower]=bounds(data.power);
   const y=(value,lo,hi)=>bottom-(value-lo)/(hi-lo)*(bottom-top);
-  ctx.font="12px system-ui"; ctx.fillStyle="#59685f";
+  ctx.font="12px system-ui"; ctx.fillStyle="#53677d";
   for(const fraction of [0,.5,1]) {
     const level=bottom-fraction*(bottom-top);
-    ctx.strokeStyle="#dce4d9"; ctx.beginPath(); ctx.moveTo(left,level); ctx.lineTo(right,level); ctx.stroke();
+    ctx.strokeStyle="#dce5ef"; ctx.beginPath(); ctx.moveTo(left,level); ctx.lineTo(right,level); ctx.stroke();
     ctx.textAlign="right"; ctx.fillText((min+fraction*(max-min)).toFixed(1),left-4,level);
     if(data.power.length) {
       ctx.textAlign="left"; ctx.fillText((minPower+fraction*(maxPower-minPower)).toFixed(1),right+4,level);
@@ -173,7 +173,7 @@ function setup(data) {
     const minSpacing=ctx.measureText("00:00").width+8;
     const labelStep=[1,2,3,4,6,12,24].find(step=>step*hourWidth>=minSpacing)||24;
     ctx.textAlign="center";
-    ctx.strokeStyle="#829187";
+    ctx.strokeStyle="#8395a9";
     ctx.beginPath();
     for(let hour=0;hour<=24;hour++) {
       const px=left+hour*hourWidth, labelled=hour%labelStep===0;

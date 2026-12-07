@@ -24,6 +24,9 @@ def check_hour_axis(page, last_slot):
         expect(page.locator("#chart-tooltip")).to_contain_text(expected)
 
     page.set_viewport_size({"width": 360, "height": 760})
+    logo = page.locator(".tgs-logo")
+    expect(logo).to_be_visible()
+    assert logo.bounding_box()["width"] < 120
     expect(times.first).to_have_text("00:00")
     expect(times.last).to_have_text("24:00")
     expect(times).not_to_have_count(25)
@@ -73,6 +76,12 @@ def check_history(browser):
 
     page.route("http://scada.test/**", respond)
     page.goto("http://scada.test/")
+    logo = page.locator(".sidebar .brand img")
+    expect(logo).to_have_attribute("alt", "TGS-SOLAR")
+    assert logo.evaluate("async img => { await img.decode(); return img.naturalWidth >= 2 * img.clientWidth }")
+    expect(page.locator(".sidebar")).not_to_contain_text("Academ-ai")
+    expect(page.locator(".kpi.featured")).to_have_css("background-color", "rgb(231, 241, 253)")
+    expect(page.locator("#chart path").first).to_have_css("stroke", "rgb(57, 113, 175)")
     # Existing operators can have old dates saved by the previous version.
     page.evaluate("(prefs) => localStorage.setItem('jezsolar.history', prefs)", json.dumps({
         "from": "2026-12-02", "to": today, "followToday": False, "interval": 60,

@@ -6,7 +6,7 @@
   const tip = document.querySelector('#tip'), ctx = canvas.getContext('2d');
   const showPlan = document.querySelector('#show-sun-plan'), showActual = document.querySelector('#show-sun-actual');
   const fmt = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2});
-  const green = '#17745a', blue = '#4a69a8', orange = '#b75a13', berry = '#a3304a';
+  const actualColor = '#3971af', planColor = '#65519d', orange = '#b75a13', berry = '#a3304a';
   const top = 32, left = 48, right = 51;
   const stepButtons = document.querySelectorAll('.history-step button');
   const factLabel = document.querySelector('#chart-fact-label');
@@ -46,7 +46,7 @@
     ctx.setLineDash([]);
   }
   function steppedPlan(power) {
-    ctx.strokeStyle=blue; ctx.lineWidth=2; ctx.setLineDash([6,4]); ctx.beginPath();
+    ctx.strokeStyle=planColor; ctx.lineWidth=2; ctx.setLineDash([6,4]); ctx.beginPath();
     plan.forEach((v,hr) => {
       if (hr < startHour || hr >= endHour || !Number.isFinite(v)) return;
       if (hr === startHour || !Number.isFinite(plan[hr-1])) ctx.moveTo(x(hr*6),power.y(v)); else ctx.lineTo(x(hr*6),power.y(v));
@@ -66,32 +66,32 @@
     const power = scale([...plan.slice(startHour,endHour), ...measuredPower.slice(startHour*6/stride,endHour*6/stride)]);
     const sun = scale([...(showPlan.checked ? sunPlan.slice(startHour,endHour) : []), ...(showActual.checked ? measuredSun.slice(startHour*6/stride,endHour*6/stride) : [])]);
     const hasSun = (showPlan.checked && sunPlan.some(Number.isFinite)) || (showActual.checked && measuredSun.some(Number.isFinite));
-    ctx.textAlign = 'right'; ctx.fillStyle = '#52635b'; ctx.fillText('кВт',left-6,13);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#53677d'; ctx.fillText('кВт',left-6,13);
     for (let tick = power.min; tick <= power.max; tick += power.step) {
       const yy = power.y(tick);
-      ctx.strokeStyle='#e4eae5'; ctx.beginPath(); ctx.moveTo(left,yy); ctx.lineTo(x(endHour*6),yy); ctx.stroke();
+      ctx.strokeStyle='#dce5ef'; ctx.beginPath(); ctx.moveTo(left,yy); ctx.lineTo(x(endHour*6),yy); ctx.stroke();
       ctx.fillText(fmt.format(tick),left-6,yy+4);
     }
     if (hasSun) {
       ctx.textAlign='left'; ctx.fillStyle='#93551e'; ctx.fillText('Вт/м²',x(endHour*6)+5,13);
       for (let tick = sun.min; tick <= sun.max; tick += sun.step) ctx.fillText(fmt.format(tick),x(endHour*6)+5,sun.y(tick)+4);
     }
-    ctx.fillStyle='#52635b'; ctx.textAlign='center';
+    ctx.fillStyle='#53677d'; ctx.textAlign='center';
     for (let hr=startHour; hr<=endHour; hr+=w<530?4:w<1000?2:1) ctx.fillText(String(hr).padStart(2,'0')+':00',x(hr*6),h-6);
     const wash=ctx.createLinearGradient(0,top,0,power.y(0));
-    wash.addColorStop(0,'rgba(29,138,99,.22)'); wash.addColorStop(1,'rgba(29,138,99,.02)');
-    line(measuredPower,stride,power,green,false,wash);
-    if (hourly) line(plan,6,power,blue,true);
+    wash.addColorStop(0,'rgba(57,113,175,.22)'); wash.addColorStop(1,'rgba(57,113,175,.02)');
+    line(measuredPower,stride,power,actualColor,false,wash);
+    if (hourly) line(plan,6,power,planColor,true);
     else steppedPlan(power);
     if (showPlan.checked) line(sunPlan,6,sun,orange,true);
     if (showActual.checked) line(measuredSun,stride,sun,berry,false);
     if (!hasSun && !plan.some(Number.isFinite) && !measuredPower.some(Number.isFinite)) {
-      ctx.fillStyle = '#59685f'; ctx.textAlign = 'center';
+      ctx.fillStyle = '#53677d'; ctx.textAlign = 'center';
       ctx.fillText(hourly ? 'Пока нет полных часов' : 'Нет значений за 10 минут', w/2, h/2);
     }
     if (selected === null) { tip.hidden=true; return; }
     const at=x(selected), hr=Math.floor(selected/6);
-    ctx.beginPath(); ctx.lineWidth=1; ctx.strokeStyle='#728778'; ctx.moveTo(at,top); ctx.lineTo(at,h-30); ctx.stroke();
+    ctx.beginPath(); ctx.lineWidth=1; ctx.strokeStyle='#74899d'; ctx.moveTo(at,top); ctx.lineTo(at,h-30); ctx.stroke();
     const value=(v,unit) => Number.isFinite(v) ? fmt.format(v)+' '+unit : 'нет данных';
     const hourText = h => String(h).padStart(2,'0')+':00';
     const clock = hourly ? hourText(hr)+'–'+hourText(hr+1) :
