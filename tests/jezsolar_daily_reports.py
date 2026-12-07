@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import smtplib
+import subprocess
+import sys
 import tempfile
 from unittest import skipUnless
 from unittest.mock import patch
@@ -35,7 +37,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import path, reverse
 from django.utils import timezone
 from dashboard.live import LOCAL
@@ -52,6 +54,41 @@ def values(blob):
     with ZipFile(io.BytesIO(blob)) as book:
         root = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
         return {c.get("r"): "".join(c.itertext()) for c in root.iter("{%s}c" % SHEET)}
+
+
+class Installer(SimpleTestCase):
+    def test_bundle_preserves_station_forecast_and_reinstalls(self):
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = root / "reports.zip"
+            payload = root / "payload"
+            subprocess.run([sys.executable, str(repo / "deploy/jezsolar/daily-reports/build.py"), str(bundle)], check=True)
+            with ZipFile(bundle) as outer, ZipFile(io.BytesIO(outer.read("JezSolarDailyReports.pyz"))) as inner:
+                inner.extractall(payload)
+            stage = root / "station"
+            dashboard = stage / "dashboard"
+            dashboard.mkdir(parents=True)
+            forecast = dashboard / "forecast.py"
+            forecast_bytes = b'def overview(request):\n    return "station-specific chart"\n'
+            forecast.write_bytes(forecast_bytes)
+            site_settings = stage / "site_settings.py"
+            site_settings.write_text("INSTALLED_APPS = []\n")
+            install = [sys.executable, "-B", "-c",
+                       "import install, sys; from pathlib import Path; "
+                       "install.install_report_files(Path(sys.argv[1]), install.HERE)", str(stage)]
+            subprocess.run(install, cwd=payload, check=True)
+            self.assertEqual(forecast.read_bytes(), forecast_bytes)
+            reader = dashboard / "forecast_plan.py"
+            self.assertEqual(reader.read_bytes(), (repo / "dashboard/forecast_plan.py").read_bytes())
+            self.assertTrue((stage / "jezsolar_reports/report.py").is_file())
+            previous_settings = site_settings.read_bytes()
+            local_reader = reader.read_bytes() + b"\n# On-station plan choice\n"
+            reader.write_bytes(local_reader)
+            subprocess.run(install, cwd=payload, check=True)
+            self.assertEqual(reader.read_bytes(), local_reader)
+            self.assertEqual(forecast.read_bytes(), forecast_bytes)
+            self.assertEqual(site_settings.read_bytes(), previous_settings)
 
 
 class Reports(TestCase):

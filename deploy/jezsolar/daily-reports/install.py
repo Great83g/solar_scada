@@ -5,11 +5,22 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-from station_release import BASE, CURRENT, WEB, PUBLIC, UNITS, active, as_scada, check_web, overlay, run, save_unit, switch
+from station_release import BASE, CURRENT, WEB, PUBLIC, UNITS, active, as_scada, check_web, checked_path, overlay, run, save_unit, switch
 
 HERE = Path(__file__).resolve().parent
 TIMER = "jezsolar-daily-report.timer"
 SERVICE = "jezsolar-daily-report.service"
+
+
+def install_report_files(stage, src):
+    overlay(stage, src)
+    # Older station releases keep plan selection inside the dashboard view.
+    # Supply its standalone reader only if the station has none of its own.
+    reader = stage / "dashboard/forecast_plan.py"
+    if not reader.is_file():
+        checked_path(stage, "dashboard/forecast_plan.py")
+        shutil.copyfile(src / "fallback/forecast_plan.py", reader)
+        reader.chmod(0o644)
 
 
 def install():
@@ -34,7 +45,7 @@ def deploy():
     try:
         run("cp", "-a", str(previous) + "/.", stage)
         stage.chmod(0o755)
-        overlay(stage, HERE)
+        install_report_files(stage, HERE)
         as_scada(stage, "-m", "django", "check")
         as_scada(stage, "-m", "django", "migrate", "jezsolar_reports", "--noinput")
         as_scada(stage, "-c", """import django; django.setup()
