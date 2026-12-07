@@ -1,8 +1,15 @@
 {% extends "admin/change_form.html" %}
+{% block extrastyle %}
+{{ block.super }}
+<style>
+.camera-dataset { clear: both; padding-top: 1rem; }
+.camera-dataset .form-row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+</style>
+{% endblock %}
 {% block content %}
 {{ block.super }}
 {% if original %}
-<form action="{% url 'admin:jezsolar_camera_dataset' %}" method="get">
+<form class="camera-dataset" action="{% url 'admin:jezsolar_camera_dataset' %}" method="get">
   <fieldset class="module aligned">
     <h2>Архив для обучения</h2>
     <div class="form-row">

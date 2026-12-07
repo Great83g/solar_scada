@@ -48,8 +48,8 @@ jobs:
       - run: bash -n deploy/jezsolar/install.sh && python tests/jezsolar_archive_smoke.py
       - name: Check camera schedule, personal images and training archive
         run: |
-          python -m pip install Pillow
-          python tests/jezsolar_camera_settings.py
+          python -m pip install Pillow playwright
+          python tests/jezsolar_camera_settings.py --layout
       - name: Verify daily report against PostgreSQL and simulate SMTP outcomes
         run: python tests/jezsolar_daily_reports.py
       - name: Verify hourly emissions, admin and installer

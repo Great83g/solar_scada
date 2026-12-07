@@ -1,15 +1,16 @@
 """Exercise the camera timer, Django admin and privacy with real JPEGs on temporary storage."""
 import csv
 import io
+import sys
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from django.conf import settings
 settings.configure(
-    SECRET_KEY="test-only", USE_TZ=True, ALLOWED_HOSTS=["testserver"], ROOT_URLCONF=__name__,
+    SECRET_KEY="test-only", USE_TZ=True, STATIC_URL="/static/", ALLOWED_HOSTS=["testserver"], ROOT_URLCONF=__name__,
     INSTALLED_APPS=["django.contrib.auth", "django.contrib.contenttypes", "django.contrib.sessions",
                     "django.contrib.messages", "django.contrib.admin", "jezsolar_camera"],
     DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}},
@@ -31,13 +32,75 @@ from PIL import Image
 from jezsolar_camera import views
 from jezsolar_camera.capture import capture
 from jezsolar_camera.models import CameraSchedule
-from jezsolar_camera.schedule import due_slot
+from jezsolar_camera.schedule import due_slot, run_scheduled
 from jezsolar_camera.storage import STATION
 
 urlpatterns = [path("admin/", admin.site.urls), path("", include(([
     path("current/", views.current), path("manual/", views.manual),
     path("photo/<str:key>/<str:size>/", views.image, name="camera_image"),
 ], "dashboard")))]
+
+
+def check_window():
+    schedule = CameraSchedule.objects.get(pk=1)
+    assert (schedule.mode, schedule.hour, schedule.minute, schedule.hourly_start, schedule.hourly_end) == (
+        "daily", 6, 0, time(6), time(19))
+    schedule.mode = "hourly"
+    day = datetime(2026, 12, 7, tzinfo=STATION)
+
+    def call_at(hour, minute):
+        now = day.replace(hour=hour, minute=minute)
+        with patch("jezsolar_camera.schedule.subprocess.run") as run:
+            run_scheduled(now.astimezone(timezone.utc), schedule)
+        return run.call_args.args[0] if run.called else []
+
+    assert [hour for hour in range(24) if call_at(hour, 0)] == list(range(6, 19))
+    assert call_at(6, 4)[-1] == day.replace(hour=19).isoformat()
+    assert not call_at(6, 5)
+    schedule.hourly_start, schedule.hourly_end = time(7, 15), time(18, 1)
+    assert not call_at(7, 0) and call_at(18, 0) and not call_at(18, 1)
+    schedule.hourly_start, schedule.hourly_end = time(22), time(6)
+    assert call_at(23, 0)[-1] == (day + timedelta(days=1, hours=6)).isoformat()
+    assert call_at(0, 0)[-1] == day.replace(hour=6).isoformat()
+    assert not call_at(6, 0)
+    schedule.hourly_end = schedule.hourly_start
+    for hour in (0, 22):
+        args = call_at(hour, 0)
+        assert args and "--until" not in args
+    schedule.hourly_start, schedule.hourly_end = time(6), time(19)
+    schedule.mode, schedule.hour = "daily", 2
+    assert call_at(2, 0) and not call_at(6, 0)
+    schedule.mode = "off"
+    assert not call_at(2, 0)
+
+
+def check_form_layout(html):
+    from shutil import which
+    from urllib.parse import urlsplit
+    from playwright.sync_api import sync_playwright
+
+    assets = Path(admin.__file__).parent / "static" / "admin"
+    def serve(route):
+        path = urlsplit(route.request.url).path
+        if path == "/camera-settings/":
+            route.fulfill(body=html, content_type="text/html")
+        elif path.startswith("/static/admin/") and (assets / path[14:]).is_file():
+            route.fulfill(path=assets / path[14:])
+        else:
+            route.fulfill(status=404)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which("google-chrome"))
+        for width in (1920, 375):
+            page = browser.new_page(viewport={"width": width, "height": 1000})
+            page.route("http://scada.test/**", serve)
+            page.goto("http://scada.test/camera-settings/")
+            form = page.locator("#cameraschedule_form").bounding_box()
+            archive = page.locator(".camera-dataset").bounding_box()
+            button = page.locator(".camera-dataset input[type=submit]").bounding_box()
+            assert archive["y"] >= form["y"] + form["height"] - 1
+            assert 0 <= button["x"] and button["x"] + button["width"] <= width
+            page.close()
+        browser.close()
 
 
 def check(root):
@@ -60,6 +123,17 @@ def check(root):
     routine = take(slot, slot=slot)
     assert take(slot + timedelta(minutes=1), slot=slot) == routine
     assert take(slot + timedelta(minutes=10), slot=slot) is None
+
+    close = slot + timedelta(minutes=1)
+    # The camera lock or the network may delay a scheduled exposure past closing.
+    with patch("jezsolar_camera.capture.get_frame") as fetch:
+        assert capture(root, {}, slot=slot, until=close, now=lambda: close, fetch=fetch) is None
+        fetch.assert_not_called()
+    late_slot = slot + timedelta(hours=1)
+    close = late_slot + timedelta(minutes=1)
+    stamps = iter([late_slot, close])
+    assert capture(root, {}, slot=late_slot, until=close, now=stamps.__next__, fetch=lambda _: jpeg) is None
+    assert not (root / "scheduled" / start.strftime("%Y/%m/%d") / late_slot.strftime("%H%M")).exists()
 
     first, second, staff = [get_user_model().objects.create_user(username=u, is_staff=u == "staff")
                             for u in ("first", "second", "staff")]
@@ -100,9 +174,15 @@ def check(root):
     staff.is_superuser = True
     staff.save()
     edit = reverse("admin:jezsolar_camera_cameraschedule_change", args=[1])
-    assert "Скачать оригиналы" in c.get(edit).content.decode()
-    assert c.post(edit, {"mode": "hourly", "hour": 6, "minute": 15, "_save": "1"}).status_code == 302
-    assert CameraSchedule.objects.get(pk=1).minute == 15
+    html = c.get(edit).content.decode()
+    assert 'class="camera-dataset"' in html and "Скачать оригиналы" in html
+    assert 'name="hourly_start"' in html and 'name="hourly_end"' in html
+    if "--layout" in sys.argv:
+        check_form_layout(html)
+    fields = {"mode": "hourly", "hour": 6, "minute": 15, "hourly_start": "07:15", "hourly_end": "18:30", "_save": "1"}
+    assert c.post(edit, fields).status_code == 302
+    current = CameraSchedule.objects.get(pk=1)
+    assert (current.minute, current.hourly_start, current.hourly_end) == (15, time(7, 15), time(18, 30))
     assert c.get(url, {"date": "bad"}).status_code == 400
     assert c.get(url, {"date": "2000-01-01"}).status_code == 404
     download = c.get(url, {"date": start.date()})
@@ -116,6 +196,7 @@ def check(root):
 if __name__ == "__main__":
     call_command("migrate", verbosity=0)
     call_command("makemigrations", "jezsolar_camera", dry_run=True, check=True, verbosity=0)
+    check_window()
     with tempfile.TemporaryDirectory() as tmp, patch("jezsolar_camera.views.ROOT", Path(tmp)), patch("jezsolar_camera.dataset.ROOT", Path(tmp)):
         check(Path(tmp))
     print("Camera settings, hourly slots, two private users and training ZIP: OK")

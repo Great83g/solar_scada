@@ -110,7 +110,8 @@ def install():
             raise RuntimeError("На станции уже есть другая версия настроек таймера.")
         run("cp", "-a", str(previous) + "/.", stage)
         stage.chmod(0o755)
-        overlay(stage, SRC)
+        installed_settings = (previous / "jezsolar_camera/migrations/0001_initial.py").is_file()
+        overlay(stage, SRC / "window" if installed_settings else SRC)
         as_scada(stage, "-m", "django", "check")
         as_scada(stage, "-m", "django", "migrate", "jezsolar_camera", "--noinput")
         as_scada(stage, "-c", """import django; django.setup()
@@ -118,7 +119,8 @@ from django.urls import reverse
 from jezsolar_camera.models import CameraSchedule, ManualPhoto
 from django.template.loader import get_template
 from jezsolar_camera.manual_client import ask
-assert CameraSchedule.objects.get(pk=1)
+schedule = CameraSchedule.objects.get(pk=1)
+assert schedule.hourly_start is not None and schedule.hourly_end is not None
 ManualPhoto.objects.exists()
 assert reverse('admin:jezsolar_camera_cameraschedule_change', args=[1])
 get_template('admin/jezsolar_camera/change_form.html')
@@ -162,7 +164,7 @@ assert ask('PING') == 'READY'""")
         shutil.rmtree(stage)
         raise
     print("Previous release:", previous)
-    print("CAMERA SETTINGS OK")
+    print("CAMERA WINDOW OK")
 
 
 if __name__ == "__main__":

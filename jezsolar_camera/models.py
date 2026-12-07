@@ -1,3 +1,5 @@
+from datetime import time
+
 from django.conf import settings
 from django.core.validators import MaxValueValidator
 from django.db import models
@@ -16,6 +18,11 @@ class CameraSchedule(models.Model):
     minute = models.PositiveSmallIntegerField("Минута съёмки", default=0,
         validators=[MaxValueValidator(59)], help_text="В почасовом режиме снимок создаётся в эту минуту каждого часа.")
 
+    hourly_start = models.TimeField("Снимать с", default=time(6))
+    hourly_end = models.TimeField("Снимать до", default=time(19),
+        help_text="Время станции (UTC+5). Время окончания не входит в окно. "
+                  "Для круглосуточной съёмки укажите одинаковое начало и окончание.")
+
     class Meta:
         verbose_name = "Расписание съёмки"
         verbose_name_plural = "Расписание съёмки"
@@ -26,7 +33,9 @@ class CameraSchedule(models.Model):
 
     def __str__(self):
         if self.mode == self.Mode.HOURLY:
-            return f"Каждый час в {self.minute:02d} мин · UTC+5"
+            window = (f"{self.hourly_start:%H:%M}–{self.hourly_end:%H:%M}"
+                      if self.hourly_start != self.hourly_end else "круглосуточно")
+            return f"Каждый час в {self.minute:02d} мин · {window} · UTC+5"
         if self.mode == self.Mode.DAILY:
             return f"Ежедневно в {self.hour:02d}:{self.minute:02d} · UTC+5"
         return "Автосъёмка выключена"

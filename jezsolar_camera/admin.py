@@ -1,6 +1,7 @@
+from django import forms
 from django.contrib import admin
-
 from django.core.exceptions import PermissionDenied
+from django.db import models
 from django.urls import path
 
 from .dataset import download_day
@@ -9,6 +10,14 @@ from .models import CameraSchedule
 
 @admin.register(CameraSchedule)
 class CameraScheduleAdmin(admin.ModelAdmin):
+    fieldsets = (
+        (None, {"fields": ("mode", "hour", "minute")}),
+        ("Окно почасовой съёмки", {"fields": ("hourly_start", "hourly_end")}),
+    )
+    formfield_overrides = {
+        models.TimeField: {"widget": forms.TimeInput(format="%H:%M", attrs={"type": "time", "step": "60"})},
+    }
+
     def has_add_permission(self, request):
         return super().has_add_permission(request) and not CameraSchedule.objects.exists()
 

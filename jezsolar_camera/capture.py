@@ -87,7 +87,9 @@ class ExpiredRequest(ValueError):
     pass
 
 
-def capture(root, credentials, *, test=False, manual_key=None, slot=None, fetch=get_frame, now=None):
+def capture(root, credentials, *, test=False, manual_key=None, slot=None, until=None, fetch=get_frame, now=None):
+    if until is not None and (slot is None or until.tzinfo is None):
+        raise ValueError("Время окончания требует запланированный снимок и часовой пояс")
     if slot is not None:
         if slot.tzinfo is None or slot.second or slot.microsecond or manual_key or test:
             raise ValueError("Неверный интервал съёмки")
@@ -102,6 +104,8 @@ def capture(root, credentials, *, test=False, manual_key=None, slot=None, fetch=
         flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if manual_key else 0)
         fcntl.flock(lock, flags)
         start = now().astimezone(STATION)
+        if until is not None and start >= until:
+            return
         day = start.date().isoformat()
         if kind == "morning" and (start.hour != 6 or start.minute > 10):
             print("Вне утреннего окна 06:00–06:10 UTC+5")
@@ -123,6 +127,8 @@ def capture(root, credentials, *, test=False, manual_key=None, slot=None, fetch=
             raise ExpiredRequest("Начались новые сутки")
         raw = fetch(credentials)
         stamp = now().astimezone(STATION)
+        if until is not None and stamp >= until:
+            return
         if kind == "morning" and (stamp.date() != start.date() or stamp.hour != 6 or stamp.minute > 10):
             raise RuntimeError("Время получения снимка за пределами утреннего окна")
         if slot is not None and not 0 <= (stamp - slot).total_seconds() < 300:
@@ -150,6 +156,7 @@ def capture(root, credentials, *, test=False, manual_key=None, slot=None, fetch=
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--slot", type=datetime.fromisoformat)
+    p.add_argument("--until", type=datetime.fromisoformat)
     p.add_argument("--test", action="store_true")
     p.add_argument("--credentials-stdin", action="store_true")
     args = p.parse_args()
@@ -159,7 +166,7 @@ def main():
     else:
         credentials = json.loads((Path(os.environ["CREDENTIALS_DIRECTORY"]) / "camera.json").read_bytes())
     try:
-        capture(ROOT, credentials, test=args.test, slot=args.slot)
+        capture(ROOT, credentials, test=args.test, slot=args.slot, until=args.until)
     except PermissionError as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(77)

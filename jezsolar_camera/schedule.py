@@ -1,5 +1,6 @@
 """Select a recent scheduled exposure in station time, including across midnight."""
-from datetime import timedelta
+import subprocess
+from datetime import datetime, timedelta
 
 from .storage import STATION
 
@@ -16,19 +17,33 @@ def due_slot(now, mode, hour, minute):
     return None
 
 
-def main():
-    import subprocess
-    from datetime import datetime
+def run_scheduled(now, schedule):
+    slot = due_slot(now, schedule.mode, schedule.hour, schedule.minute)
+    if slot is None:
+        return
+    args = ["/usr/bin/python3", "-B", "-m", "jezsolar_camera.capture", "--slot", slot.isoformat()]
+    if schedule.mode == "hourly" and schedule.hourly_start != schedule.hourly_end:
+        # Anchor the window to its most recent opening before the scheduled slot.
+        opening = datetime.combine(slot.date(), schedule.hourly_start, STATION)
+        if slot < opening:
+            opening -= timedelta(days=1)
+        end_day = opening.date()
+        if schedule.hourly_end < schedule.hourly_start:
+            end_day += timedelta(days=1)
+        closing = datetime.combine(end_day, schedule.hourly_end, STATION)
+        if now >= closing:
+            return
+        args.extend(["--until", closing.isoformat()])
+    subprocess.run(args, check=True)
 
+
+def main():
     import django
     django.setup()
     from .models import CameraSchedule
 
     schedule = CameraSchedule.objects.get(pk=1)
-    slot = due_slot(datetime.now(STATION), schedule.mode, schedule.hour, schedule.minute)
-    if slot:
-        subprocess.run(["/usr/bin/python3", "-B", "-m", "jezsolar_camera.capture",
-                        "--slot", slot.isoformat()], check=True)
+    run_scheduled(datetime.now(STATION), schedule)
 
 
 if __name__ == "__main__":
