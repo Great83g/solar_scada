@@ -32,11 +32,14 @@ function renderEmissions(data, message) {
   if (!history.configured) note = "Коэффициент не задан";
   else if (!history.expected) note = "Нет завершённых часов";
   else if (!history.measured) note = "Нет подтверждённой выработки";
-  else if (!history.calculated) note = "Нет коэффициента для измеренных часов";
+  else if (!history.calculated) {
+    note = history.eligible ? "Коэффициент сохранён · ожидается пересчёт" : "Измеренные часы до даты действия коэффициента";
+  }
   else {
     value.textContent = Number(history.kg).toLocaleString("ru-RU", {maximumFractionDigits: 2});
     note = history.calculated + " из " + history.expected + " заверш. ч";
-    if (history.calculated < history.measured) note += " · часть часов без коэффициента";
+    if (history.calculated < history.eligible) note += " · ожидается пересчёт";
+    if (history.eligible < history.measured) note += " · часть часов до даты коэффициента";
   }
   coverage.textContent = period + " · " + note;
 }

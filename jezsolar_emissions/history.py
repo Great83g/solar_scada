@@ -4,11 +4,14 @@ from decimal import Decimal
 import logging
 
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Count, F, Sum
+from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 
 from dashboard import live
 from .models import EmissionHour, GridFactor, SyncState
+
+
+SYNC_LOCK = 0x4A53434F32
 
 
 def earliest_hour(cursor, has_live, has_archive):
@@ -48,7 +51,12 @@ def reconcile(cursor, start, end, has_live, has_archive):
         recorded.filter(hour__in=existing).delete()
 
 
+@transaction.atomic
 def apply_factors():
+    # Serialize admin saves and repairs with the meter-history worker.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [SYNC_LOCK])
+    updated = 0
     # Keep every published version. The last entry for a date is the applicable one.
     factors = {f.valid_from: f for f in GridFactor.objects.order_by("valid_from", "pk")}
     until = None
@@ -57,15 +65,16 @@ def apply_factors():
         hours = EmissionHour.objects.filter(hour__gte=since)
         if until is not None:
             hours = hours.filter(hour__lt=until)
-        hours.exclude(factor=factor).update(factor=factor, avoided_kg=F("energy_kwh") * factor.kg_per_kwh)
+        updated += hours.exclude(factor=factor).update(factor=factor, avoided_kg=F("energy_kwh") * factor.kg_per_kwh)
         until = since
+    return updated
 
 
 @transaction.atomic
 def sync(now=None, full=False):
     end = (now or timezone.now()).astimezone(live.LOCAL).replace(minute=0, second=0, microsecond=0)
     with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [0x4A53434F32])
+        cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [SYNC_LOCK])
         if not cursor.fetchone()[0]:
             return "Сверка уже выполняется."
         has_live, has_archive = live.available_tables(cursor)
@@ -91,10 +100,14 @@ def sync(now=None, full=False):
 def summary(start, end, now):
     through = min(end, now.astimezone(live.LOCAL).replace(minute=0, second=0, microsecond=0))
     try:
+        first_day = (GridFactor.objects.filter(valid_from__lte=(end - timedelta(days=1)).date())
+                     .order_by("valid_from").values_list("valid_from", flat=True).first())
+        eligibility = Q(hour__gte=datetime.combine(first_day, time.min, live.LOCAL)) if first_day else Q(hour__isnull=True)
         totals = EmissionHour.objects.filter(hour__gte=start, hour__lt=through).aggregate(
-            kg=Sum("avoided_kg"), calculated=Count("avoided_kg"), measured=Count("hour"))
+            kg=Sum("avoided_kg"), calculated=Count("avoided_kg"), measured=Count("hour"),
+            eligible=Count("hour", filter=eligibility))
         totals["expected"] = max(0, int((through - start).total_seconds()) // 3600)
-        totals["configured"] = GridFactor.objects.filter(valid_from__lte=(end - timedelta(days=1)).date()).exists()
+        totals["configured"] = first_day is not None
         return totals
     except DatabaseError:
         logging.getLogger(__name__).exception("Не удалось прочитать историю CO₂")

@@ -118,13 +118,31 @@ class HistoryTest(TestCase):
         self.assertEqual(results[0], results[1])
         self.assertEqual((Decimal(results[0]["kg"]),results[0]["expected"]), (Decimal("28.92"),24))
 
+    def test_apply_existing_factor_without_reading_telemetry(self):
+        sync(self.end)
+        GridFactor.objects.create(valid_from=self.start.date() + timedelta(days=1), kg_per_kwh="0.698",
+                                  source="Проверка", source_year=2022)
+        waiting = summary(self.start, self.end, self.end)
+        self.assertEqual((waiting["eligible"], waiting["measured"], waiting["calculated"]), (1, 3, 0))
+        with patch.object(live, "hourly_history", side_effect=AssertionError("unexpected telemetry scan")):
+            for expected in (1, 0):
+                output = io.StringIO()
+                call_command("jezsolar_sync_emissions", "--factors-only", stdout=output)
+                self.assertIn(f"Пересчитано часов: {expected}.", output.getvalue())
+        done = summary(self.start, self.end, self.end)
+        self.assertEqual((done["eligible"], done["calculated"], done["kg"]), (1, 1, Decimal("20.94")))
+
     def test_admin_adds_a_version(self):
+        sync(self.end)
+        self.assertFalse(EmissionHour.objects.filter(avoided_kg__isnull=False).exists())
         admin_user = get_user_model().objects.create_superuser("owner", "owner@example.test", "test")
         self.client.force_login(admin_user)
         form = reverse("admin:jezsolar_emissions_gridfactor_add")
         values = {"valid_from": "2026-12-01", "kg_per_kwh": "0.5", "source": "Утверждённый документ", "source_year": 2026}
         self.assertEqual(self.client.post(form, values).status_code, 302)
         saved = GridFactor.objects.get()
+        fresh = summary(self.start, self.end, self.end)
+        self.assertEqual((fresh["eligible"], fresh["calculated"], fresh["kg"]), (3, 3, 45))
         self.assertEqual(self.client.post(reverse("admin:jezsolar_emissions_gridfactor_change", args=[saved.pk]),
                                          dict(values, kg_per_kwh="0.9")).status_code, 403)
         self.assertContains(self.client.get(reverse("admin:jezsolar_emissions_emissionhour_changelist")), "Почасовая история CO₂")

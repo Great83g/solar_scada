@@ -77,7 +77,7 @@ def check_history(browser):
                 "today": today, "date_from": first, "date_to": last,
                 "interval_minutes": interval, "latest": station_stamp, "stale": False, "count": 5,
                 "devices": [{"id": i, "last_response": station_stamp, "fresh": True, "kw": 0} for i in range(1, 6)],
-                "co2": {"configured": True, "kg": "36.5", "calculated": 2, "measured": 3, "expected": 24},
+                "co2": {"configured": True, "kg": "36.5", "calculated": 2, "measured": 3, "eligible": 2, "expected": 24},
                 "energy_hours": 0, "energy_expected_hours": 24, "history": history,
             })
         elif url.path == "/":
@@ -95,6 +95,7 @@ def check_history(browser):
     expect(page.locator("#chart path").first).to_have_css("stroke", "rgb(57, 113, 175)")
     expect(page.locator("#co2-amount")).to_have_text("36,5")
     expect(page.locator("#co2-coverage")).to_contain_text("2 из 24")
+    expect(page.locator("#co2-coverage")).to_contain_text("часть часов до даты коэффициента")
     online = page.locator("#equipment .connection.good")
     expect(online).to_have_count(7)  # Five inverters, SmartLogger and Ammonit.
     expect(online.first).to_have_text("На связи")
