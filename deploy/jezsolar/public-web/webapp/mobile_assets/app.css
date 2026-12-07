@@ -1,0 +1,47 @@
+.app-install, .app-menu {
+  font: inherit; min-height: 44px; border: 1px solid #bdcfe3; border-radius: 8px;
+  background: #fff; color: #30558a; padding: 6px 12px; cursor: pointer;
+}
+.app-menu, .app-menu[hidden], .app-install[hidden], .app-network[hidden] { display: none; }
+.sidebar .app-install { margin-block: .75rem 0; width: 100%; }
+body:has(#otp) { background: #f4f7fb; color: #203247; }
+body:has(#otp) form button { background: #385f9a; }
+body:has(#otp) .app-install { width: 100%; margin-top: 12px; }
+.app-help { color: #203247; width: min(92vw, 25rem); padding: 20px; border: 1px solid #ccd9e9;
+  border-radius: 12px; background: white; font: 16px/1.5 system-ui; }
+.app-help::backdrop { background: rgb(20 39 61 / .45); }
+.app-help h2 { margin: 0 0 .5rem; font-size: 1.25rem; }
+.app-help p { margin: 0 0 1rem; color: #344b67; }
+.app-help button { width: auto; min-height: 44px; margin: 0; padding: 6px 16px; background: #385f9a; color: white; }
+.app-network { margin: 0; padding: .65rem 1rem; color: #734609; background: #fff2d7; text-align: center; }
+body.app-offline #status, body.app-offline .equipment-card .connection { visibility: hidden; }
+body:has(#otp) .app-network { position: fixed; inset: 0 0 auto; }
+@media (max-width: 768px) {
+  :root { --sidebar-width: 0px; }
+  .sidebar { position: static; display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; width: 100%; padding: 8px 16px; gap: 6px 12px;
+    border: 0; border-bottom: 1px solid var(--line); }
+  .sidebar .brand { margin: 0; }
+  .sidebar .tgs-logo { width: 90px; }
+  .app-menu { display: inline-flex; align-items: center; }
+  .sidebar nav { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+  .sidebar .app-menu[aria-expanded=false] + nav { display: none; }
+  .sidebar .nav-link { display: flex; align-items: center; flex: 1 1 44%; padding: 8px; min-height: 44px; }
+  .sidebar nav form button { min-height: 44px; }
+  .sidebar .app-install { width: auto; margin: 0; }
+  .topbar { min-height: 32px; }
+  main { padding-inline: 12px; }
+  .analytics-grid { grid-template-columns: minmax(0, 1fr); }
+  main .kpi-grid, main .kpi-grid:has(.co2-kpi:not([hidden])), main .kpi-grid:has(>.energy-plan-card) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  }
+  main .kpi-grid .energy-plan-card, main .kpi-grid:has(.co2-kpi:not([hidden])) .energy-plan-card {
+    grid-column: 1 / -1; grid-row: auto;
+  }
+  .kpi, .panel { min-width: 0; padding: 12px; }
+  .history-controls, .history-controls .periods, .history-controls .dates { max-width: 100%; flex-wrap: wrap; }
+  .history-controls .periods:last-child { margin-left: 0; }
+  .history-controls button, .date-tools button, .chart-head button { min-height: 40px; }
+  .page-heading { gap: 6px; }
+  .scroll { max-width: 100%; overflow-x: auto; }
+}

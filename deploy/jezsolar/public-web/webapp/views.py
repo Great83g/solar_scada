@@ -11,10 +11,15 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
-from . import otp
+from . import mobile, otp
 
-ASSETS = {f"/app-icon-{n}.png" for n in (180,192,512)}
-HEAD = b'<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/app-icon-180.png"><meta name="theme-color" content="#285641">'
+ASSETS = {f"/app-icon-{n}.png" for n in (180, 192, 512)} | mobile.PUBLIC_PATHS
+
+
+def login_redirect(request):
+    response = redirect_to_login(request.get_full_path(), "/login/")
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 class PublicGate:
@@ -25,16 +30,16 @@ class PublicGate:
         request.get_host()
         if request.path_info not in {"/login/", "/manifest.webmanifest", *ASSETS}:
             if not request.user.is_authenticated:
-                return redirect_to_login(request.get_full_path(), "/login/")
+                return login_redirect(request)
             current = otp.version(settings.OTP_FILE, request.user.pk)
             if current is None or request.session.get("public_device") != current:
                 logout(request)
-                return redirect_to_login(request.get_full_path(), "/login/")
+                return login_redirect(request)
         response = self.next(request)
         if not response.streaming and response.get("Content-Type", "").startswith("text/html"):
             body = response.content
             if b"</head>" in body:
-                body = body.replace(b"</head>", HEAD+b"</head>",1)
+                body = body.replace(b"</head>", mobile.HEAD+b"</head>",1)
                 if request.user.is_authenticated and b"</nav>" in body:
                     form = format_html('<form action="/logout/" method="post"><input type="hidden" name="csrfmiddlewaretoken" value="{}"><button type="submit">Выйти</button></form>', get_token(request))
                     body=body.replace(b"</nav>", str(form).encode()+b"</nav>",1)
@@ -73,11 +78,7 @@ def signout(request):
 
 @require_GET
 def manifest(request):
-    return JsonResponse({"id":"/","start_url":"/","scope":"/","display":"standalone","lang":"ru",
-                         "name":"JezSolar · SCADA","short_name":"JezSolar","background_color":"#f6f7f4",
-                         "theme_color":"#285641","icons":[{"src":f"/app-icon-{n}.png","type":"image/png",
-                         "sizes":f"{n}x{n}","purpose":"any"} for n in (192,512)]},
-                        content_type="application/manifest+json")
+    return JsonResponse(mobile.MANIFEST, content_type="application/manifest+json")
 
 
 @require_GET

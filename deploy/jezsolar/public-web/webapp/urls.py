@@ -1,6 +1,6 @@
 from django.urls import include, path
 from dashboard.urls import urlpatterns as station_urls
-from . import views
+from . import mobile, views
 
 NAMES = {"home", "data", "export_history", "inverter_day", "forecast", "meteo", "meteo_latest",
          "meteo_history", "meteo_export", "sun2000_photo", "smartlogger_photo", "ammonit_photo",
@@ -12,6 +12,7 @@ urlpatterns = [
     path("logout/", views.signout),
     # Installed operator views reverse admin:login for the station's sign-in.
     path("", include(([path("login/", views.signin, name="login")], "admin"))),
+    *mobile.urlpatterns,
     path("manifest.webmanifest", views.manifest),
     path("app-icon-<int:size>.png", views.icon),
 ]

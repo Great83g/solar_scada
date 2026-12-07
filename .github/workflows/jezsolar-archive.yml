@@ -16,6 +16,7 @@ on:
       - 'tests/jezsolar_camera_settings.py'
       - 'tests/jezsolar_daily_reports.py'
       - 'tests/jezsolar_admin_layout.py'
+      - 'tests/jezsolar_mobile.py'
       - 'jezsolar_emissions/**'
       - 'tests/jezsolar_emissions_history.py'
       - 'dashboard/templates/dashboard/emissions_*.html'
@@ -53,6 +54,8 @@ jobs:
           python tests/jezsolar_camera_settings.py --layout
       - name: Verify daily report against PostgreSQL and simulate SMTP outcomes
         run: python tests/jezsolar_daily_reports.py --layout
+      - name: Check mobile installation, operator access and offline behavior in Chrome
+        run: python tests/jezsolar_mobile.py --browser
       - name: Verify hourly emissions, admin and installer
         run: python tests/jezsolar_emissions_history.py
       - name: Verify weather register decoding and PostgreSQL retries
@@ -70,4 +73,6 @@ jobs:
           [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path deploy/jezsolar/start_windows.ps1), [ref]$null, [ref]$errors)
           if ($errors) { throw ($errors | Out-String) }
           [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path deploy/jezsolar/daily-reports/reports.ps1), [ref]$null, [ref]$errors)
+          if ($errors) { throw ($errors | Out-String) }
+          [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path deploy/jezsolar/mobile/install.ps1), [ref]$null, [ref]$errors)
           if ($errors) { throw ($errors | Out-String) }
