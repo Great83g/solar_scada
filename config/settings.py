@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "drf_spectacular",
 
     "dashboard",
+    "jezsolar_camera",
     "users",
     "stations",
     "equipment",

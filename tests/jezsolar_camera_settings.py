@@ -1,0 +1,121 @@
+"""Exercise the camera timer, Django admin and privacy with real JPEGs on temporary storage."""
+import csv
+import io
+import tempfile
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from django.conf import settings
+settings.configure(
+    SECRET_KEY="test-only", USE_TZ=True, ALLOWED_HOSTS=["testserver"], ROOT_URLCONF=__name__,
+    INSTALLED_APPS=["django.contrib.auth", "django.contrib.contenttypes", "django.contrib.sessions",
+                    "django.contrib.messages", "django.contrib.admin", "jezsolar_camera"],
+    DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}},
+    MIDDLEWARE=["django.contrib.sessions.middleware.SessionMiddleware", "django.contrib.auth.middleware.AuthenticationMiddleware",
+                "django.contrib.messages.middleware.MessageMiddleware"],
+    TEMPLATES=[{"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True, "OPTIONS": {
+        "context_processors": ["django.template.context_processors.request", "django.contrib.auth.context_processors.auth",
+                               "django.contrib.messages.context_processors.messages"]}}],
+)
+import django
+django.setup()
+from django.contrib import admin
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.test import Client
+from django.urls import include, path, reverse
+from PIL import Image
+
+from jezsolar_camera import views
+from jezsolar_camera.capture import capture
+from jezsolar_camera.models import CameraSchedule
+from jezsolar_camera.schedule import due_slot
+from jezsolar_camera.storage import STATION
+
+urlpatterns = [path("admin/", admin.site.urls), path("", include(([
+    path("current/", views.current), path("manual/", views.manual),
+    path("photo/<str:key>/<str:size>/", views.image, name="camera_image"),
+], "dashboard")))]
+
+
+def check(root):
+    raw = io.BytesIO()
+    Image.new("RGB", (500, 240), "green").save(raw, "JPEG")
+    jpeg = raw.getvalue()
+    start = datetime(2026, 12, 7, 6, 0, tzinfo=STATION)
+
+    def take(t, **kwargs):
+        return capture(root, {}, now=lambda: t, fetch=lambda _: jpeg, **kwargs)
+
+    assert due_slot(start, "daily", 6, 0) == start
+    assert due_slot(start, "off", 6, 0) is None
+    assert due_slot(start + timedelta(minutes=5), "hourly", 0, 0) is None
+    midnight = start.replace(hour=0)
+    assert due_slot(midnight, "hourly", 0, 59) == midnight - timedelta(minutes=1)
+    old = take(start)
+    assert take(start, slot=start) == old
+    slot = start + timedelta(hours=1)
+    routine = take(slot, slot=slot)
+    assert take(slot + timedelta(minutes=1), slot=slot) == routine
+    assert take(slot + timedelta(minutes=10), slot=slot) is None
+
+    first, second, staff = [get_user_model().objects.create_user(username=u, is_staff=u == "staff")
+                            for u in ("first", "second", "staff")]
+    a, b = Client(), Client()
+    a.force_login(first)
+    b.force_login(second)
+    assert b.get("/current/").json()["photo"]["id"] == routine["id"]
+    token = a.get("/current/").json()["next_key"]
+    assert b.post("/manual/", {"key": token}).status_code == 400
+    def worker(key):
+        take(datetime.now(STATION), manual_key=key)
+        return "OK"
+    with patch.object(views.manual_client, "ask", side_effect=worker) as call:
+        response = a.post("/manual/", {"key": token})
+        assert response.status_code == 200
+        own = response.json()["photo"]
+        assert a.post("/manual/", {"key": token}).json()["photo"] == own and call.call_count == 1
+        other = b.post("/manual/", {"key": b.get("/current/").json()["next_key"]}).json()["photo"]
+    for client, mine, theirs in ((a, own, other), (b, other, own)):
+        card = client.get("/current/").json()
+        visible = {card[k]["id"] for k in ("photo", "other") if card[k]}
+        assert mine["id"] in visible and theirs["id"] not in visible
+    for size in ("full", "thumb"):
+        assert b.get(own[size]).status_code == 404
+        assert a.get(other[size]).status_code == 404
+        img = a.get(own[size])
+        assert img.status_code == 200 and "no-store" in img["Cache-Control"]
+        img.close()
+    legacy = take(datetime.now(STATION), manual_key=f"{datetime.now(STATION).date()}-manual-" + "1" * 32)
+    assert b.get(f"/photo/{legacy['id']}/full/").status_code == 404
+    anon = Client()
+    assert anon.get(own["full"]).status_code == 302
+
+    c = Client()
+    c.force_login(staff)
+    url = reverse("admin:jezsolar_camera_dataset")
+    assert c.get(url, {"date": start.date()}).status_code == 403
+    staff.is_superuser = True
+    staff.save()
+    edit = reverse("admin:jezsolar_camera_cameraschedule_change", args=[1])
+    assert "Скачать оригиналы" in c.get(edit).content.decode()
+    assert c.post(edit, {"mode": "hourly", "hour": 6, "minute": 15, "_save": "1"}).status_code == 302
+    assert CameraSchedule.objects.get(pk=1).minute == 15
+    assert c.get(url, {"date": "bad"}).status_code == 400
+    assert c.get(url, {"date": "2000-01-01"}).status_code == 404
+    download = c.get(url, {"date": start.date()})
+    with ZipFile(io.BytesIO(b"".join(download.streaming_content))) as archive:
+        records = list(csv.DictReader(io.StringIO(archive.read("frames.csv").decode("utf-8-sig"))))
+        assert {r["image"] for r in records} == {old["id"] + ".jpg", routine["id"] + ".jpg"}
+        assert all(archive.read(r["image"]) == jpeg for r in records)
+    download.close()
+
+
+if __name__ == "__main__":
+    call_command("migrate", verbosity=0)
+    call_command("makemigrations", "jezsolar_camera", dry_run=True, check=True, verbosity=0)
+    with tempfile.TemporaryDirectory() as tmp, patch("jezsolar_camera.views.ROOT", Path(tmp)), patch("jezsolar_camera.dataset.ROOT", Path(tmp)):
+        check(Path(tmp))
+    print("Camera settings, hourly slots, two private users and training ZIP: OK")

@@ -7,3 +7,6 @@ CSRF_COOKIE_NAME = "jezsolar_scada_csrf"
 ROOT_URLCONF = "site_urls"
 
 INSTALLED_APPS = [*INSTALLED_APPS, "jezsolar_alarms"]
+
+if "jezsolar_camera" not in INSTALLED_APPS:
+    INSTALLED_APPS = [*INSTALLED_APPS, "jezsolar_camera"]

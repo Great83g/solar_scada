@@ -12,6 +12,10 @@ def frame_dir(root, key):
     if MANUAL_KEY.fullmatch(key):
         day = date.fromisoformat(key[:10])
         return root / "manual" / day.strftime("%Y/%m/%d") / key[18:]
+    slot = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-slot-([01]\d|2[0-3])([0-5]\d)", key)
+    if slot:
+        day = date.fromisoformat(slot[1])
+        return root / "scheduled" / day.strftime("%Y/%m/%d") / (slot[2] + slot[3])
     match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-(morning|test-\d{12})", key)
     if not match:
         raise ValueError("Некорректный идентификатор снимка")

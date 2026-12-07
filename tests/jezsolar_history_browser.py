@@ -133,7 +133,8 @@ if __name__ == "__main__":
     settings.configure(
         SECRET_KEY="test",
         ROOT_URLCONF=__name__,
-        INSTALLED_APPS=["dashboard", "operator_plan", "jezsolar_alarms"],
+        INSTALLED_APPS=["django.contrib.auth", "django.contrib.contenttypes", "dashboard", "operator_plan",
+                        "jezsolar_alarms", "jezsolar_camera"],
         TEMPLATES=[{"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True}],
     )
     django.setup()

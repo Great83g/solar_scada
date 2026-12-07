@@ -54,7 +54,7 @@ def make_images(folder, raw, stamp, kind):
         width, height = photo.size
         size = max(12, min(58, width // 44))
         font = ImageFont.truetype(FONT, size)
-        prefix = {"manual": "Ручной", "morning": "Утренний", "test": "Проверочный"}[kind]
+        prefix = {"scheduled": "По расписанию", "manual": "Ручной", "morning": "Утренний", "test": "Проверочный"}[kind]
         label = f"JezSolar   {prefix}   {stamp:%d.%m.%Y  %H:%M:%S}   UTC+5"
         pad = max(4, size // 2)
         while size > 6 and font.getbbox(label)[2] + 2 * pad > width:
@@ -75,7 +75,7 @@ def make_images(folder, raw, stamp, kind):
 def publish(root, record):
     manual = record["kind"] == "manual"
     previous = latest(root, manual=manual)
-    if previous and (previous["kind"] == "morning" and record["kind"] == "test"
+    if previous and (previous["kind"] in ("morning", "scheduled") and record["kind"] == "test"
                      or previous["captured_at"] >= record["captured_at"]):
         return
     with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False, prefix=".latest-") as tmp:
@@ -87,10 +87,16 @@ class ExpiredRequest(ValueError):
     pass
 
 
-def capture(root, credentials, *, test=False, manual_key=None, fetch=get_frame, now=None):
+def capture(root, credentials, *, test=False, manual_key=None, slot=None, fetch=get_frame, now=None):
+    if slot is not None:
+        if slot.tzinfo is None or slot.second or slot.microsecond or manual_key or test:
+            raise ValueError("Неверный интервал съёмки")
+        slot = slot.astimezone(STATION)
     if manual_key is not None and (test or not MANUAL_KEY.fullmatch(manual_key)):
         raise ValueError("Недопустимый запрос съёмки")
     kind = "manual" if manual_key else ("test" if test else "morning")
+    if slot is not None:
+        kind = "scheduled"
     now = now or (lambda: datetime.now(STATION))
     with (root / ".lock").open("a") as lock:
         flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if manual_key else 0)
@@ -101,6 +107,13 @@ def capture(root, credentials, *, test=False, manual_key=None, fetch=get_frame, 
             print("Вне утреннего окна 06:00–06:10 UTC+5")
             return
         key = manual_key or day + ("-test-" + start.strftime("%H%M%S%f") if test else "-morning")
+        if slot is not None:
+            if not 0 <= (start - slot).total_seconds() < 300:
+                return
+            key = slot.strftime("%Y-%m-%d-slot-%H%M")
+            morning = frame_dir(root, slot.strftime("%Y-%m-%d-morning"))
+            if (slot.hour, slot.minute) == (6, 0) and (morning / "meta.json").is_file():
+                return json.loads((morning / "meta.json").read_bytes())
         target = frame_dir(root, key)
         if target.is_dir():
             record = json.loads((target / "meta.json").read_bytes())
@@ -112,6 +125,8 @@ def capture(root, credentials, *, test=False, manual_key=None, fetch=get_frame, 
         stamp = now().astimezone(STATION)
         if kind == "morning" and (stamp.date() != start.date() or stamp.hour != 6 or stamp.minute > 10):
             raise RuntimeError("Время получения снимка за пределами утреннего окна")
+        if slot is not None and not 0 <= (stamp - slot).total_seconds() < 300:
+            raise ExpiredRequest("Срок съёмки по расписанию истёк")
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target.parent, prefix=".capture-") as tmp:
             staged = Path(tmp) / "frame"
@@ -123,6 +138,8 @@ def capture(root, credentials, *, test=False, manual_key=None, fetch=get_frame, 
                           scheduled_at=start.replace(hour=6, minute=0, second=0, microsecond=0).isoformat() if kind == "morning" else None,
                           original="original.jpg", width=width, height=height,
                           sha256=hashlib.sha256(raw).hexdigest())
+            if slot is not None:
+                record["scheduled_at"] = slot.isoformat()
             (staged / "meta.json").write_text(json.dumps(record, indent=2) + "\n")
             staged.rename(target)
         publish(root, record)
@@ -132,6 +149,7 @@ def capture(root, credentials, *, test=False, manual_key=None, fetch=get_frame, 
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--slot", type=datetime.fromisoformat)
     p.add_argument("--test", action="store_true")
     p.add_argument("--credentials-stdin", action="store_true")
     args = p.parse_args()
@@ -141,7 +159,7 @@ def main():
     else:
         credentials = json.loads((Path(os.environ["CREDENTIALS_DIRECTORY"]) / "camera.json").read_bytes())
     try:
-        capture(ROOT, credentials, test=args.test)
+        capture(ROOT, credentials, test=args.test, slot=args.slot)
     except PermissionError as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(77)

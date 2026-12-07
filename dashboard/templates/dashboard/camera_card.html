@@ -83,7 +83,7 @@
       const data = await res.json();
       if (data.next_key) { nextKey = data.next_key; retryKey = null; }
       if (!res.ok || !data.photo) throw Error(data.error || 'Снимок не получен.');
-      if (shown && shown.kind === 'morning') alternative(shown);
+      if (shown && ['morning', 'scheduled'].includes(shown.kind)) alternative(shown);
       show(data.photo);
       status.textContent = 'Снимок сохранён';
     } catch (error) {
