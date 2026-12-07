@@ -8,5 +8,8 @@ ROOT_URLCONF = "site_urls"
 
 INSTALLED_APPS = [*INSTALLED_APPS, "jezsolar_alarms"]
 
+if "jezsolar_reports" not in INSTALLED_APPS:
+    INSTALLED_APPS = [*INSTALLED_APPS, "jezsolar_reports"]
+
 if "jezsolar_camera" not in INSTALLED_APPS:
     INSTALLED_APPS = [*INSTALLED_APPS, "jezsolar_camera"]

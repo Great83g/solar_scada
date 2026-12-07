@@ -1,0 +1,175 @@
+"""Daily report, per-recipient mail state machine and admin; optional PostgreSQL counter fixture."""
+from datetime import datetime, time, timedelta
+from decimal import Decimal
+import io
+import json
+import os
+from pathlib import Path
+import smtplib
+import tempfile
+from unittest import skipUnless
+from unittest.mock import patch
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+from django.conf import settings
+
+db = {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}
+if os.environ.get("PGHOST"):
+    db = {"ENGINE": "django.db.backends.postgresql", "NAME": "solar_scada",
+          "HOST": os.environ["PGHOST"], "USER": os.environ.get("PGUSER", "postgres"),
+          "PORT": os.environ.get("PGPORT", "5432"), "PASSWORD": os.environ.get("PGPASSWORD", "")}
+settings.configure(SECRET_KEY="test-only", USE_TZ=True, TIME_ZONE="Asia/Almaty", ALLOWED_HOSTS=["testserver"],
+    ROOT_URLCONF=__name__, DEFAULT_AUTO_FIELD="django.db.models.BigAutoField", DATABASES={"default": db},
+    INSTALLED_APPS=["django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
+                    "django.contrib.sessions", "django.contrib.messages", "operator_plan", "jezsolar_reports"],
+    MIDDLEWARE=["django.contrib.sessions.middleware.SessionMiddleware", "django.contrib.auth.middleware.AuthenticationMiddleware",
+                "django.contrib.messages.middleware.MessageMiddleware"],
+    TEMPLATES=[{"BACKEND":"django.template.backends.django.DjangoTemplates","APP_DIRS":True,"OPTIONS":{
+        "context_processors":["django.template.context_processors.request","django.contrib.auth.context_processors.auth",
+                              "django.contrib.messages.context_processors.messages"]}}])
+import django
+django.setup()
+from django.contrib import admin
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.db import connection
+from django.test import TestCase
+from django.urls import path, reverse
+from django.utils import timezone
+from dashboard.live import LOCAL
+from dashboard.xlsx import SHEET
+from jezsolar_reports import delivery, report
+from jezsolar_reports.models import Delivery, ReportArchive, ReportSettings
+from operator_plan.models import MorningDay, MorningIssue, PlanHour, PlanSync
+
+urlpatterns = [path("admin/", admin.site.urls)]
+D = Decimal
+
+
+def values(blob):
+    with ZipFile(io.BytesIO(blob)) as book:
+        root = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        return {c.get("r"): "".join(c.itertext()) for c in root.iter("{%s}c" % SHEET)}
+
+
+class Reports(TestCase):
+    def setUp(self):
+        self.day = timezone.now().astimezone(LOCAL).date() - timedelta(days=2)
+        self.start = datetime.combine(self.day, time.min, LOCAL)
+        self.now = self.start + timedelta(days=1, hours=8)
+        self.cfg = ReportSettings.objects.get(pk=1)
+        self.cfg.recipients = "one@example.test, two@example.test; ONE@example.test"
+        self.cfg.enabled = True
+        self.cfg.full_clean()
+        self.cfg.save()
+
+    def calculated(self, day):
+        return report.make_report(day, "InTech", [D(0),D(10),None,D(8)] + [None]*20,
+                                  [D(0),D(8),D(3),None] + [None]*20)
+
+    def test_values_and_gaps(self):
+        r = self.calculated(self.day)
+        data = values(r.workbook)
+        self.assertEqual((data["C2"],data["D2"],data["E2"]), ("0","0","0"))
+        self.assertNotIn("F2", data)
+        self.assertNotIn("C4", data)
+        self.assertNotIn("D5", data)
+        self.assertEqual((data["C26"],data["D26"],data["E27"],data["F27"]), ("18","11","-2","-20"))
+        self.assertIn("2/24", r.body)
+        self.assertEqual(data["B25"], "23:00–24:00")
+        empty = values(report.make_report(self.day,"InTech",[None]*24,[None]*24).workbook)
+        self.assertNotIn("D26", empty)
+
+    def test_admin_and_snapshot(self):
+        url = reverse("admin:jezsolar_daily_preview")
+        self.assertEqual(self.client.get(url).status_code,302)
+        user = get_user_model().objects.create_user("user", is_staff=True)
+        self.client.force_login(user)
+        self.assertEqual(self.client.get(url).status_code,403)
+        user.is_superuser = True
+        user.save()
+        report_page = reverse("admin:jezsolar_reports_reportsettings_change",args=[1])
+        self.assertContains(self.client.get(report_page), "Предпросмотр письма")
+        with patch.object(report,"build",side_effect=self.calculated) as build:
+            params = {"day":self.day}
+            self.assertContains(self.client.get(url, params), "Сопоставимые часы")
+            self.assertEqual(build.call_count, 1)
+            self.assertFalse(ReportArchive.objects.exists())
+            saved = self.calculated(self.day)
+            saved.save()
+            self.assertEqual(self.client.get(url,{**params,"download":"xlsx"}).content,saved.workbook)
+            self.assertEqual(build.call_count, 1)
+        self.assertEqual(self.client.get(url, {"day":"bad"}).status_code,400)
+        self.assertEqual(self.client.get(url, {"day":"2099-01-01"}).status_code,400)
+        self.cfg.recipients = "bad-address"
+        with self.assertRaises(ValidationError):
+            self.cfg.full_clean()
+
+    def test_routing_retry_and_idempotence(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, CREDENTIALS_DIRECTORY=folder), \
+                patch.object(report,"build",side_effect=self.calculated), patch.object(delivery.transport,"connect") as connect:
+            Path(folder,"smtp.json").write_text(json.dumps({"sender":"station@example.test"}))
+            smtp = connect.return_value
+            delivery.tick(self.now-timedelta(minutes=1))
+            self.assertFalse(Delivery.objects.exists())
+            smtp.send_message.side_effect = [None, smtplib.SMTPDataError(451,b"temporary")]
+            delivery.tick(self.now)
+            self.assertEqual(Delivery.objects.count(),2)
+            first,second = list(Delivery.objects.order_by("pk"))
+            self.assertEqual(first.state,Delivery.State.SENT)
+            self.assertEqual(second.state,Delivery.State.WAIT)
+            msg = smtp.send_message.call_args_list[0].args[0]
+            self.assertEqual(str(msg["To"]),first.recipient)
+            self.assertIsNone(msg["Cc"])
+            attachment, = msg.iter_attachments()
+            self.assertEqual(attachment.get_payload(decode=True), bytes(first.report.workbook))
+            self.assertEqual(attachment.get_filename(), report.filename(self.day))
+            delivery.tick(self.now+timedelta(minutes=1))
+            self.assertEqual(smtp.send_message.call_count,2)
+            smtp.send_message.side_effect = smtplib.SMTPServerDisconnected()
+            delivery.tick(self.now+timedelta(minutes=5))
+            second.refresh_from_db()
+            self.assertEqual(second.state,Delivery.State.UNKNOWN)
+            delivery.tick(self.now+timedelta(hours=2))
+            self.assertEqual(smtp.send_message.call_count,3)
+            self.cfg.enabled = False
+            self.cfg.save()
+            delivery.tick(self.now+timedelta(days=1))
+            self.assertEqual(ReportArchive.objects.count(),1)
+
+    def test_archive_plan_and_fallback(self):
+        for source,qty in (("plan",10),("final",12)):
+            PlanHour.objects.create(source=source,hour=self.start,power_kw=qty,energy_kwh=qty)
+        with patch("dashboard.live.available_tables",return_value=(False,False)), \
+                patch("dashboard.live.hourly_history",return_value=[(self.start,5,D(5),"live")]):
+            x = values(report.build(self.day).workbook)
+            self.assertEqual(D(x["C2"]),10)
+            self.assertNotIn("D2",x)
+            PlanSync.objects.create(source="plan", excluded_days=str(self.day))
+            self.assertEqual(D(values(report.build(self.day).workbook)["C2"]),12)
+            issue = MorningIssue.objects.create(issued_at=self.start-timedelta(days=1),report_id=1,sha256="0"*64,attachment=b"ref")
+            MorningDay.objects.create(day=self.day, issue=issue,hours_kw=["13"]+[None]*23)
+            self.assertEqual(D(values(report.build(self.day).workbook)["C2"]),13)
+
+    @skipUnless(connection.vendor=="postgresql","PostgreSQL counter arithmetic")
+    def test_full_hour_from_real_counter_query(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""CREATE TEMP TABLE telemetry_jezsolar_pilot
+                (slot_start timestamptz, observed_at timestamptz, unit_id integer, total_energy_kwh numeric)""")
+            for h in range(4):
+                for unit in range(1, 7):
+                    if h==3 and unit==6:
+                        continue
+                    stamp = self.start+timedelta(hours=h)
+                    cursor.execute("INSERT INTO telemetry_jezsolar_pilot VALUES (%s,%s,%s,%s)",
+                                   [stamp,stamp,unit,100+max(0,h-1)])
+        x = values(report.build(self.day).workbook)
+        self.assertEqual((x["D2"],x["D3"]),("0","6"))
+        self.assertNotIn("D4", x)
+
+
+if __name__ == "__main__":
+    call_command("makemigrations","jezsolar_reports",dry_run=True,check=True,verbosity=0)
+    call_command("test",__name__,interactive=False,verbosity=1)

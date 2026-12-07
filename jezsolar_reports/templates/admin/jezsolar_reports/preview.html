@@ -1,0 +1,7 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h2>{{ report.subject }}</h2>
+{{ report.body|linebreaks }}
+<p><a href="?day={{ report.day|date:'Y-m-d' }}&amp;download=xlsx">Скачать почасовой Excel</a></p>
+<p><a href="{% url 'admin:jezsolar_reports_reportsettings_change' 1 %}">Настройки рассылки</a></p>
+{% endblock %}

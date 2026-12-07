@@ -1,0 +1,20 @@
+[Unit]
+Description=JezSolar previous-day generation report
+After=network-online.target postgresql.service
+ConditionPathExists=/etc/jezsolar-reports/smtp.json
+
+[Service]
+Type=oneshot
+User=scada
+WorkingDirectory=/opt/solar_scada/jezsolar/current
+Environment=PYTHONPATH=/opt/solar_scada/jezsolar/current:/opt/solar_scada/app
+Environment=DJANGO_SETTINGS_MODULE=site_settings
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=smtp.json:/etc/jezsolar-reports/smtp.json
+ExecStart=/opt/solar_scada/venv/bin/python -B -m django jezsolar_daily_report
+TimeoutStartSec=20min
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+UMask=0077

@@ -1,6 +1,5 @@
 """Station-wide operator forecast and measured SmartLogger power."""
 from datetime import date, datetime, time, timedelta, timezone as datetime_timezone
-from decimal import Decimal
 
 from django.contrib.auth.decorators import login_required
 from django.db import connection
@@ -11,9 +10,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from . import live
+from .forecast_plan import day_plan
 from .jezsolar_daylight import window
 from .xlsx import workbook
-from operator_plan.models import IrradianceDay, MorningDay, PlanHour, PlanSync
+from operator_plan.models import IrradianceDay, MorningDay, PlanSync
 from operator_plan.irradiance import issued_sun, measured_sun
 
 
@@ -65,25 +65,7 @@ def overview(request):
             raise Http404
     else:
         release = issues.first()
-    available = PlanHour.objects.filter(hour__gte=start, hour__lt=end)
-    plan_sync = PlanSync.objects.filter(pk="plan").first()
-    excluded = bool(plan_sync and day.isoformat() in plan_sync.excluded_days.split(","))
-    source = choice
-    if choice == "auto":
-        if release or day > today:
-            source = "issued"
-        elif not excluded and available.filter(source="plan").exists():
-            source = "plan"
-        else:
-            source = "final"
-    slots = [None] * 24
-    if source == "issued":
-        if release:
-            slots = [Decimal(v) if v is not None else None for v in release.hours_kw]
-    elif source != "plan" or not excluded:
-        for row in available.filter(source=source):
-            slots[row.hour.astimezone(live.LOCAL).hour] = row.energy_kwh
-    label = {"issued": "Общий прогноз InTech", "plan": "План из «План / Факт»", "final": "Финальный прогноз"}[source]
+    slots, label, source, excluded = day_plan(start, end, today, choice, release)
     known = [v for v in slots if v is not None]
     plan_total = sum(known) if known else None
     if request.GET.get("summary") == "1":

@@ -36,6 +36,7 @@ INSTALLED_APPS = [
 
     "dashboard",
     "jezsolar_camera",
+    "jezsolar_reports",
     "users",
     "stations",
     "equipment",
