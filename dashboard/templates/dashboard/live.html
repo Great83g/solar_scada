@@ -52,6 +52,7 @@ summary { cursor:pointer; color:var(--muted); }
 {% include 'dashboard/navigation_style.html' %}
 {% include "dashboard/forecast_home_style.html" %}
 {% include "dashboard/equipment_connection.html" %}
+{% include "dashboard/emissions_display.html" %}
 </head>
 <body data-api="{% url 'dashboard:data' %}" data-export="{% url 'dashboard:export_history' %}">
 {% include 'dashboard/navigation.html' %}
@@ -61,6 +62,7 @@ summary { cursor:pointer; color:var(--muted); }
 <div id="error" role="alert" hidden></div>
 <div class="kpi-grid" aria-label="Показатели JezSolar">
 <div class="kpi featured"><p class="kpi-label">Активная мощность</p><div class="kpi-number"><span id="power" class="value">—</span><span class="unit">кВт</span></div></div>
+{% include "dashboard/emissions_card.html" %}
 {% include "dashboard/forecast_home_card.html" %}
 <div class="kpi"><p class="kpi-label">Солнечная иррадиация</p><div class="kpi-number"><span id="irradiance" class="value">—</span><span class="unit">Вт/м²</span></div></div>
 <div class="kpi"><p class="kpi-label">Температура воздуха</p><div class="kpi-number"><span id="air-temperature" class="value">—</span><span class="unit">°C</span></div></div>
@@ -357,6 +359,7 @@ function render(data, serverNow) {
   const complete=data.energy_hours===data.energy_expected_hours;
   el("energy-label").textContent=complete?"Выработка за период":"Выработка за период · неполная ("+data.energy_hours+" из "+data.energy_expected_hours+" ч)";
   el("energy-label").classList.toggle("warning",!complete);
+  renderEmissions(data);
   el("history-energy").textContent=data.history_energy_kwh==null ? "—" : fmt(data.history_energy_kwh,2)+" кВт·ч";
   series=data.history; draw(series); renderHistoryTable();
   reportUrl=new URL(document.body.dataset.export,location.href);
@@ -390,6 +393,7 @@ async function refresh() {
   } catch(err) {
     if(mine!==revision) return;
     status("Нет обновления","warning");
+    renderEmissions(null, "История CO₂ временно недоступна");
     el("error").hidden=false; el("error").textContent=err.message;
     el("devices").replaceChildren(); el("history").replaceChildren();
     updateEquipment([]);
@@ -399,6 +403,7 @@ async function refresh() {
   }
 }
 function changeSelection() {
+  renderEmissions(null, "Загрузка истории…");
   hidePoint();
   el("export").disabled=true;
   el("selected-dates").textContent="";

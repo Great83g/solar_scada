@@ -15,6 +15,9 @@ on:
       - 'dashboard/templates/dashboard/camera_card.html'
       - 'tests/jezsolar_camera_settings.py'
       - 'tests/jezsolar_daily_reports.py'
+      - 'jezsolar_emissions/**'
+      - 'tests/jezsolar_emissions_history.py'
+      - 'dashboard/templates/dashboard/emissions_*.html'
       - 'jezsolar_reports/**'
       - 'dashboard/forecast*.py'
       - '.github/workflows/jezsolar-archive.yml'
@@ -49,6 +52,8 @@ jobs:
           python tests/jezsolar_camera_settings.py
       - name: Verify daily report against PostgreSQL and simulate SMTP outcomes
         run: python tests/jezsolar_daily_reports.py
+      - name: Verify hourly emissions, admin and installer
+        run: python tests/jezsolar_emissions_history.py
       - name: Verify weather register decoding and PostgreSQL retries
         run: bash -n deploy/jezsolar/meteo/install.sh && python tests/jezsolar_meteo_smoke.py --postgres
       - name: Check the theme package against customized station templates

@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
+from django.apps import apps
 from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError, connection
 from django.http import HttpResponse, JsonResponse
@@ -248,6 +249,9 @@ def data(request):
                   history_energy_kwh=sum(verified) if verified else None,
                   date_from=start.date().isoformat(),
                   date_to=(end.date() - timedelta(days=1)).isoformat())
+    if apps.is_installed("jezsolar_emissions"):
+        from jezsolar_emissions.history import summary
+        result["co2"] = summary(start, end, now)
     return JsonResponse(result)
 
 

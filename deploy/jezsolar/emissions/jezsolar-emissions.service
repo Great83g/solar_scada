@@ -1,0 +1,16 @@
+[Unit]
+Description=Reconcile hourly JezSolar energy and avoided CO2
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=scada
+WorkingDirectory=/opt/solar_scada/jezsolar/current
+Environment=PYTHONPATH=/opt/solar_scada/jezsolar/current:/opt/solar_scada/app
+Environment=DJANGO_SETTINGS_MODULE=site_settings
+ExecStart=/opt/solar_scada/venv/bin/python -B -m django jezsolar_sync_emissions
+TimeoutStartSec=60min
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true

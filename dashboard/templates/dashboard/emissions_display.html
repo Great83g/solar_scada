@@ -1,0 +1,43 @@
+<style>
+@media (min-width:1250px) {
+  .kpi-grid:has(.co2-kpi:not([hidden])) { grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.6fr) repeat(2,minmax(0,1fr)); }
+}
+@media (min-width:701px) and (max-width:1249px) {
+  .kpi-grid:has(.co2-kpi:not([hidden])) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .kpi-grid:has(.co2-kpi:not([hidden])) .energy-plan-card { grid-row:span 2; }
+}
+.co2-kpi #co2-coverage { font-size:12px; margin:4px 0 0; }
+.co2-kpi .kpi-number { flex-wrap:wrap; }
+</style>
+<script>
+function renderEmissions(data, message) {
+  const card = document.getElementById("co2-card");
+  const value = document.getElementById("co2-amount");
+  const coverage = document.getElementById("co2-coverage");
+  value.textContent = "—";
+  if (!data) {
+    coverage.textContent = message;
+    return;
+  }
+  card.hidden = !Object.hasOwn(data, "co2");
+  if (card.hidden) return;
+  const history = data.co2;
+  if (!history) {
+    coverage.textContent = "История CO₂ временно недоступна";
+    return;
+  }
+  const start = localDate(data.date_from);
+  const period = data.date_to === data.date_from ? start : start + " – " + localDate(data.date_to);
+  let note;
+  if (!history.configured) note = "Коэффициент не задан";
+  else if (!history.expected) note = "Нет завершённых часов";
+  else if (!history.measured) note = "Нет подтверждённой выработки";
+  else if (!history.calculated) note = "Нет коэффициента для измеренных часов";
+  else {
+    value.textContent = Number(history.kg).toLocaleString("ru-RU", {maximumFractionDigits: 2});
+    note = history.calculated + " из " + history.expected + " заверш. ч";
+    if (history.calculated < history.measured) note += " · часть часов без коэффициента";
+  }
+  coverage.textContent = period + " · " + note;
+}
+</script>

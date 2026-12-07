@@ -1,0 +1,9 @@
+[Unit]
+Description=Update JezSolar avoided emissions every ten minutes
+
+[Timer]
+OnCalendar=*-*-* *:01/10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

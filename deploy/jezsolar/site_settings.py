@@ -13,3 +13,8 @@ if "jezsolar_reports" not in INSTALLED_APPS:
 
 if "jezsolar_camera" not in INSTALLED_APPS:
     INSTALLED_APPS = [*INSTALLED_APPS, "jezsolar_camera"]
+
+from importlib.util import find_spec
+
+if find_spec("jezsolar_emissions") and "jezsolar_emissions" not in INSTALLED_APPS:
+    INSTALLED_APPS = [*INSTALLED_APPS, "jezsolar_emissions"]
