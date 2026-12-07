@@ -2,7 +2,7 @@
 :root {
   color-scheme: light;
   --bg: #f4f7fb; --white: #fff; --ink: #203247; --muted: #53677d;
-  --line: #dce5ef; --accent: #385f9a; --accent-soft: #eaf2fd; --success: #285641; --amber: #895619;
+  --line: #dce5ef; --amber: #895619;
   --sidebar-width: 224px; --page-padding: clamp(16px, 2vw, 36px);
   background: var(--bg); color: var(--ink); font: 15px/1.45 Inter, "Segoe UI", Arial, sans-serif;
 }
@@ -20,11 +20,9 @@ button:hover:not(:disabled) { background: var(--accent-soft); }
 button:disabled { cursor: default; opacity: .6; }
 :where(a, button, input, select, summary, canvas, svg[tabindex]):focus-visible { outline: 2px solid #416ab0; outline-offset: 3px; }
 .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 5; width: var(--sidebar-width); background: var(--white); border-right: 1px solid var(--line); padding: 30px 19px; }
-.brand { display: inline-flex; max-width: 100%; margin: 0 0 24px 6px; border-radius: 4px; }
-.tgs-logo { display: block; width: 146px; max-width: 100%; height: auto; }
 .nav-link { display: block; color: var(--muted); text-decoration: none; min-height: 44px; padding: 11px 12px; border-radius: 8px; margin-bottom: 4px; }
 .nav-link[aria-current=page], .nav-link:hover { background: var(--accent-soft); color: var(--accent); }
-.nav-link[aria-current=page] { font-weight: 650; box-shadow: inset 3px 0 var(--accent); }
+.nav-link[aria-current=page] { font-weight: 650; }
 .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 18px; min-height: 62px; background: #fbfdff; border-bottom: 1px solid var(--line); color: var(--muted); padding: 8px var(--page-padding); font-size: 13px; }
 main { width: 100%; min-width: 0; padding: 26px var(--page-padding) 24px; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
@@ -48,7 +46,6 @@ th, td { padding: 11px 10px; border-bottom: 1px solid var(--line); text-align: l
 th { color: var(--muted); background: #f6f9fd; font-weight: 600; }
 tbody tr:last-child td { border-bottom: 0; }
 .warning, .amber { color: var(--amber); }
-.good, .green { color: var(--success); }
 .blue { color: #275e94; }
 .station-link { text-underline-offset: 3px; }
 .footer { color: var(--muted); font-size: 12px; margin-top: 16px; }
@@ -59,11 +56,10 @@ tbody tr:last-child td { border-bottom: 0; }
   .sidebar { position: static; display: flex; flex-wrap: wrap; align-items: center; width: auto; gap: 6px 14px; padding: 10px var(--page-padding); border-right: 0; border-bottom: 1px solid var(--line); }
   .sidebar nav { display: flex; flex-wrap: wrap; gap: 4px; }
   .nav-link { padding: 6px 8px; min-height: 0; margin: 0; font-size: 13px; }
-  .brand { margin: 0; }
-  .tgs-logo { width: 96px; }
   .topbar { min-height: 40px; font-size: 12px; }
   main { padding-top: 19px; }
   .kpi-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
   .panel, .kpi { padding: 12px; }
 }
 </style>
+{% include "dashboard/tgs_brand_style.html" %}

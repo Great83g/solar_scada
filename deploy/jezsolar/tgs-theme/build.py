@@ -2,15 +2,11 @@
 import argparse
 import io
 from pathlib import Path
-import subprocess
 from zipfile import ZIP_DEFLATED, ZipFile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-BASE = "786d7a3170333694116d3846533533e250b7bc98"
 TEMPLATES = Path("dashboard/templates/dashboard")
-CHANGED = ("navigation", "navigation_style", "live", "meteo", "forecast",
-           "forecast_chart", "forecast_home_style", "camera_card")
 ENTRY = """import runpy, sys, tempfile, zipfile
 from pathlib import Path
 with tempfile.TemporaryDirectory(prefix="jezsolar-theme-") as tmp:
@@ -27,13 +23,9 @@ def build(output):
         app.writestr("__main__.py", ENTRY)
         app.write(HERE / "install.py", "install.py")
         app.write(HERE.parent / "camera-settings/install.py", "station_release.py")
-        for name in CHANGED:
-            filename = name + ".html"
-            path = TEMPLATES / filename
-            baseline = subprocess.check_output(["git", "show", f"{BASE}:{path.as_posix()}"], cwd=REPO)
-            app.writestr("before/" + filename, baseline)
-            app.write(REPO / path, "after/" + filename)
-        app.write(REPO / TEMPLATES / "tgs_logo.html", "after/tgs_logo.html")
+        app.write(HERE / "theme.py", "theme.py")
+        for name in ("tgs_logo.html", "tgs_brand_style.html"):
+            app.write(REPO / TEMPLATES / name, name)
     launcher = HERE.parent / "camera-settings/01_CAMERA_SETTINGS.cmd"
     with ZipFile(output, "w", ZIP_DEFLATED) as bundle:
         bundle.writestr("JezSolarTheme.pyz", payload.getvalue())

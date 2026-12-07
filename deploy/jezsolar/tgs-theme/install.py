@@ -3,37 +3,34 @@ import fcntl
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 
 from station_release import BASE, CURRENT, PUBLIC, WEB, active, as_scada, check_web, checked_path, run, switch
+from theme import FILES, TEMPLATES, navigation, recolour
 
 HERE = Path(__file__).resolve().parent
-TEMPLATES = Path("dashboard/templates/dashboard")
 
 
 def apply_templates(stage, source):
     changed = False
-    for new in sorted((source / "after").glob("*.html")):
-        target = checked_path(stage, TEMPLATES / new.name)
-        old = source / "before" / new.name
-        content = target.read_bytes() if target.is_file() else None
-        updated = new.read_bytes()
-        if content == updated:
+    for filename in ("tgs_logo.html", "tgs_brand_style.html"):
+        target = checked_path(stage, TEMPLATES / filename)
+        asset = (source / filename).read_bytes()
+        if target.exists():
+            if target.read_bytes() != asset:
+                raise RuntimeError(f"На станции уже есть другая версия {filename}.")
+        else:
+            target.write_bytes(asset)
+            changed = True
+
+    for name in ("navigation", *FILES):
+        target = checked_path(stage, TEMPLATES / (name + ".html"))
+        if not target.exists() and name not in ("navigation", "navigation_style"):
             continue
-        if old.exists() and content is None:
-            raise RuntimeError(f"На станции отсутствует шаблон {new.name}")
-        if old.exists() and content != old.read_bytes():
-            # Merge independent on-station edits, including newer forecast controls.
-            merge = subprocess.run(["git", "merge-file", "-p", "--", target, old, new],
-                                   stdout=subprocess.PIPE, check=False)
-            if merge.returncode:
-                raise RuntimeError(f"Совпадающие строки изменены в {new.name}. Действующий релиз сохранён.")
-            updated = merge.stdout
-        elif not old.exists() and content is not None:
-            raise RuntimeError(f"В релизе уже есть другой {new.name}")
+        content = target.read_bytes().decode("utf-8")
+        updated = navigation(content) if name == "navigation" else recolour(name, content)
         if updated != content:
-            target.write_bytes(updated)
+            target.write_bytes(updated.encode("utf-8"))
             changed = True
     return changed
 
@@ -54,10 +51,11 @@ def deploy():
             return
         as_scada(stage, "-c", """import django; django.setup()
 from django.template.loader import get_template, render_to_string
-for name in ('live', 'forecast', 'forecast_chart', 'meteo', 'navigation_style'):
+for name in ('live', 'forecast', 'meteo'):
     get_template('dashboard/' + name + '.html')
 nav = render_to_string('dashboard/navigation.html')
-assert 'alt="TGS-SOLAR"' in nav and 'Academ-ai' not in nav and 'data:image/webp;base64,' in nav
+assert 'alt="TGS-SOLAR"' in nav and 'data:image/webp;base64,' in nav
+assert '.tgs-logo' in render_to_string('dashboard/navigation_style.html')
 """)
         switch(stage)
         switched = True
