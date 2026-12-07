@@ -15,6 +15,7 @@ on:
       - 'dashboard/templates/dashboard/camera_card.html'
       - 'tests/jezsolar_camera_settings.py'
       - 'tests/jezsolar_daily_reports.py'
+      - 'tests/jezsolar_admin_layout.py'
       - 'jezsolar_emissions/**'
       - 'tests/jezsolar_emissions_history.py'
       - 'dashboard/templates/dashboard/emissions_*.html'
@@ -51,7 +52,7 @@ jobs:
           python -m pip install Pillow playwright
           python tests/jezsolar_camera_settings.py --layout
       - name: Verify daily report against PostgreSQL and simulate SMTP outcomes
-        run: python tests/jezsolar_daily_reports.py
+        run: python tests/jezsolar_daily_reports.py --layout
       - name: Verify hourly emissions, admin and installer
         run: python tests/jezsolar_emissions_history.py
       - name: Verify weather register decoding and PostgreSQL retries

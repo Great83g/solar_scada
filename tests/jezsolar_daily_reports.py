@@ -1,5 +1,5 @@
 """Daily report, per-recipient mail state machine and admin; optional PostgreSQL counter fixture."""
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from decimal import Decimal
 import io
 import json
@@ -22,7 +22,7 @@ if os.environ.get("PGHOST"):
           "HOST": os.environ["PGHOST"], "USER": os.environ.get("PGUSER", "postgres"),
           "PORT": os.environ.get("PGPORT", "5432"), "PASSWORD": os.environ.get("PGPASSWORD", "")}
 settings.configure(SECRET_KEY="test-only", USE_TZ=True, TIME_ZONE="Asia/Almaty", ALLOWED_HOSTS=["testserver"],
-    ROOT_URLCONF=__name__, DEFAULT_AUTO_FIELD="django.db.models.BigAutoField", DATABASES={"default": db},
+    STATIC_URL="/static/", ROOT_URLCONF=__name__, DEFAULT_AUTO_FIELD="django.db.models.BigAutoField", DATABASES={"default": db},
     INSTALLED_APPS=["django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
                     "django.contrib.sessions", "django.contrib.messages", "operator_plan", "jezsolar_reports"],
     MIDDLEWARE=["django.contrib.sessions.middleware.SessionMiddleware", "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -98,6 +98,7 @@ class Reports(TestCase):
         self.now = self.start + timedelta(days=1, hours=8)
         self.cfg = ReportSettings.objects.get(pk=1)
         self.cfg.recipients = "one@example.test, two@example.test; ONE@example.test"
+        self.cfg.mode = ReportSettings.Mode.FIXED
         self.cfg.enabled = True
         self.cfg.full_clean()
         self.cfg.save()
@@ -128,7 +129,13 @@ class Reports(TestCase):
         user.is_superuser = True
         user.save()
         report_page = reverse("admin:jezsolar_reports_reportsettings_change",args=[1])
-        self.assertContains(self.client.get(report_page), "Предпросмотр письма")
+        response = self.client.get(report_page)
+        self.assertContains(response, "Предпросмотр письма")
+        self.assertContains(response, "После заката")
+        if "--layout" in sys.argv:
+            from jezsolar_admin_layout import check_form_layout
+            check_form_layout(response.content.decode(), "#reportsettings_form", ".report-preview",
+                              ".report-preview button[value=xlsx]")
         with patch.object(report,"build",side_effect=self.calculated) as build:
             params = {"day":self.day}
             self.assertContains(self.client.get(url, params), "Сопоставимые часы")
@@ -175,6 +182,83 @@ class Reports(TestCase):
             self.cfg.save()
             delivery.tick(self.now+timedelta(days=1))
             self.assertEqual(ReportArchive.objects.count(),1)
+
+    def test_solar_schedule_and_daylight_meter_delay(self):
+        day = date(2026, 12, 7)
+        due = datetime.combine(day, time(17, 10), LOCAL)
+        self.assertEqual(report.evening_due(day), due)
+        self.assertEqual(report.evening_due(date(2026, 6, 21)).time(), time(21, 10))
+        self.cfg.mode = ReportSettings.Mode.SOLAR
+        self.cfg.next_solar_day = day
+        self.cfg.save()
+        start = datetime.combine(day, time.min, LOCAL)
+        # A genuine zero is complete. Five inverters for the last hour is incomplete.
+        rows = [(start + timedelta(hours=h), 6, D(0), "live") for h in range(8, 16)]
+        rows.append((start + timedelta(hours=16), 5, D(14), "live"))
+        rows.append((start + timedelta(hours=17), 6, D(100), "live"))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, CREDENTIALS_DIRECTORY=folder), \
+                patch.object(report.live, "available_tables", return_value=(True, False)), \
+                patch.object(report.live, "hourly_history", return_value=rows) as read, \
+                patch.object(delivery.transport, "connect") as connect:
+            Path(folder, "smtp.json").write_text(json.dumps({"sender": "station@example.test"}))
+            delivery.tick((due - timedelta(minutes=1)).astimezone(dt_timezone.utc))
+            read.assert_not_called()
+            delivery.tick(due)
+            self.assertFalse(ReportArchive.objects.exists())
+            connect.assert_not_called()
+            rows[-2] = (start + timedelta(hours=16), 6, D(18), "live")
+            delivery.tick(due + timedelta(minutes=5))
+            r = ReportArchive.objects.get(day=day)
+            self.assertIn("07.12.2026", r.subject)
+            self.assertIn("9 из 9", r.body)
+            data = values(r.workbook)
+            self.assertEqual((data["D10"], data["D18"]), ("0", "18"))
+            self.assertNotIn("D19", data)
+            self.assertEqual(Delivery.objects.filter(state=Delivery.State.SENT).count(), 2)
+            self.cfg.refresh_from_db()
+            self.assertEqual(self.cfg.next_solar_day, day + timedelta(days=1))
+            delivery.tick(due + timedelta(minutes=10))
+            self.assertEqual(connect.return_value.send_message.call_count, 2)
+
+    def test_solar_wait_timeout_and_catch_up_after_midnight(self):
+        day = date(2026, 12, 7)
+        due = report.evening_due(day)
+        start = datetime.combine(day, time.min, LOCAL)
+        rows = [(start + timedelta(hours=h), 6, D(0), "archive") for h in range(8, 16)]
+        self.cfg.mode = ReportSettings.Mode.SOLAR
+        self.cfg.next_solar_day = day
+        self.cfg.save()
+        with patch.object(report.live, "available_tables", return_value=(True, True)), \
+                patch.object(report.live, "hourly_history", return_value=rows), \
+                patch.object(delivery, "deliver") as send, \
+                tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, CREDENTIALS_DIRECTORY=folder):
+            Path(folder, "smtp.json").write_text("{}")
+            delivery.tick(due + report.METER_WAIT - timedelta(seconds=1))
+            self.assertFalse(ReportArchive.objects.exists())
+            send.assert_not_called()
+            partial = report.build(day, evening_at=due + report.METER_WAIT, wait_for_meters=True)
+            self.assertIn("16:00–17:00", partial.body)
+            self.assertIn("8 из 9", values(partial.workbook)["A28"])
+            self.assertNotIn("D18", values(partial.workbook))
+            delivery.tick(start + timedelta(days=1, minutes=5))
+            self.assertEqual(ReportArchive.objects.get().day, day)
+            self.assertEqual(send.call_count, 2)
+            self.cfg.refresh_from_db()
+            self.assertEqual(self.cfg.next_solar_day, day + timedelta(days=1))
+
+    def test_solar_preview_today_uses_closed_hours_without_sending(self):
+        self.cfg.mode = ReportSettings.Mode.SOLAR
+        self.cfg.save()
+        now = datetime(2026, 12, 7, 14, 30, tzinfo=LOCAL)
+        self.client.force_login(get_user_model().objects.create_superuser("preview", "preview@example.test", "example"))
+        with patch.object(timezone, "now", return_value=now), \
+                patch.object(report.live, "available_tables", return_value=(False, False)), \
+                patch.object(report.live, "hourly_history", return_value=[]) as read:
+            response = self.client.get(reverse("admin:jezsolar_daily_preview"))
+            self.assertContains(response, "07.12.2026")
+            self.assertEqual(read.call_args.args[2], now.replace(minute=0))
+            self.assertFalse(ReportArchive.objects.exists())
+            self.assertFalse(Delivery.objects.exists())
 
     def test_archive_plan_and_fallback(self):
         for source,qty in (("plan",10),("final",12)):

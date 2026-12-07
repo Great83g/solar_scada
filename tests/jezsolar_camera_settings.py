@@ -74,35 +74,6 @@ def check_window():
     assert not call_at(2, 0)
 
 
-def check_form_layout(html):
-    from shutil import which
-    from urllib.parse import urlsplit
-    from playwright.sync_api import sync_playwright
-
-    assets = Path(admin.__file__).parent / "static" / "admin"
-    def serve(route):
-        path = urlsplit(route.request.url).path
-        if path == "/camera-settings/":
-            route.fulfill(body=html, content_type="text/html")
-        elif path.startswith("/static/admin/") and (assets / path[14:]).is_file():
-            route.fulfill(path=assets / path[14:])
-        else:
-            route.fulfill(status=404)
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=which("google-chrome"))
-        for width in (1920, 375):
-            page = browser.new_page(viewport={"width": width, "height": 1000})
-            page.route("http://scada.test/**", serve)
-            page.goto("http://scada.test/camera-settings/")
-            form = page.locator("#cameraschedule_form").bounding_box()
-            archive = page.locator(".camera-dataset").bounding_box()
-            button = page.locator(".camera-dataset input[type=submit]").bounding_box()
-            assert archive["y"] >= form["y"] + form["height"] - 1
-            assert 0 <= button["x"] and button["x"] + button["width"] <= width
-            page.close()
-        browser.close()
-
-
 def check(root):
     raw = io.BytesIO()
     Image.new("RGB", (500, 240), "green").save(raw, "JPEG")
@@ -178,7 +149,8 @@ def check(root):
     assert 'class="camera-dataset"' in html and "Скачать оригиналы" in html
     assert 'name="hourly_start"' in html and 'name="hourly_end"' in html
     if "--layout" in sys.argv:
-        check_form_layout(html)
+        from jezsolar_admin_layout import check_form_layout
+        check_form_layout(html, "#cameraschedule_form", ".camera-dataset", ".camera-dataset input[type=submit]")
     fields = {"mode": "hourly", "hour": 6, "minute": 15, "hourly_start": "07:15", "hourly_end": "18:30", "_save": "1"}
     assert c.post(edit, fields).status_code == 302
     current = CameraSchedule.objects.get(pk=1)

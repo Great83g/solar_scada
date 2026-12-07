@@ -1,5 +1,6 @@
 from datetime import time
 import re
+from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -16,10 +17,20 @@ def addresses(value):
     return list(result.values())
 
 
+def station_today():
+    return timezone.localdate(timezone=ZoneInfo("Asia/Almaty"))
+
+
 class ReportSettings(models.Model):
+    class Mode(models.TextChoices):
+        SOLAR = "solar", "После заката · за текущий день"
+        FIXED = "fixed", "В заданное время · за вчера"
+
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     enabled = models.BooleanField("Включить ежедневную рассылку", default=False)
-    send_at = models.TimeField("Время отправки (UTC+5)", default=time(8))
+    mode = models.CharField("Режим отправки", max_length=5, choices=Mode.choices, default=Mode.SOLAR)
+    send_at = models.TimeField("Время для режима «За вчера» (UTC+5)", default=time(8))
+    next_solar_day = models.DateField(default=station_today, editable=False)
     recipients = models.TextField("Получатели", blank=True, help_text="Введите адреса через запятую или по одному в строке.")
 
     class Meta:
@@ -38,7 +49,7 @@ class ReportSettings(models.Model):
         self.recipients = "\n".join(valid)
 
     def __str__(self):
-        return "Выработка JezSolar за предыдущие сутки"
+        return "План и факт выработки JezSolar"
 
 
 class ReportArchive(models.Model):

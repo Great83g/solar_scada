@@ -33,7 +33,8 @@ def build(output):
             app.write(HERE / name, name)
         app.write(ROOT / "jezsolar_reports/transport.py", "transport.py")
         app.writestr("settings.inc", 'if "jezsolar_reports" not in INSTALLED_APPS:\n    INSTALLED_APPS = [*INSTALLED_APPS, "jezsolar_reports"]\n')
-        app.write(ROOT / "dashboard/forecast_plan.py", "fallback/forecast_plan.py")
+        for name in ("forecast_plan.py", "jezsolar_daylight.py"):
+            app.write(ROOT / "dashboard" / name, "fallback/" + name)
         additions = [*(ROOT / "jezsolar_reports").rglob("*.py"), *(ROOT / "jezsolar_reports/templates").rglob("*.html")]
         for entry in sorted(additions):
             app.write(entry, "new/" + entry.relative_to(ROOT).as_posix())

@@ -1,5 +1,6 @@
 """Install the daily-report app alongside the station's active release."""
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -12,15 +13,29 @@ TIMER = "jezsolar-daily-report.timer"
 SERVICE = "jezsolar-daily-report.service"
 
 
+# Only replace the previously released report files. The common overlay rejects local edits.
+PREVIOUS_REPORTS = {
+    "admin.py": "50b7d0cca9cac38ce29418bec2727cc3c4dc5ee7b1f80399f7cc811c4e339cf8",
+    "delivery.py": "6cac8af2823c86e3dfca6f817c0de483805465238b23b149f04fc93119043d0b",
+    "report.py": "3ea3891754df8149a51a5c8377211b6928bd8018a86769091eba75e211d163bd",
+    "models.py": "82c15fd6eb9269715f62173b77296a409a318af6ace41b60cac7669692a07015",
+    "templates/admin/jezsolar_reports/change_form.html":
+        "7408f69cd8d94d998dc7b7dfa0d31d145123fc4224969c6da20087f176ebf804",
+}
+
+
 def install_report_files(stage, src):
+    for name, digest in PREVIOUS_REPORTS.items():
+        relative = Path("jezsolar_reports") / name
+        target = checked_path(stage, relative)
+        if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
+            shutil.copyfile(src / "new" / relative, target)
     overlay(stage, src)
-    # Older station releases keep plan selection inside the dashboard view.
-    # Supply its standalone reader only if the station has none of its own.
-    reader = stage / "dashboard/forecast_plan.py"
-    if not reader.is_file():
-        checked_path(stage, "dashboard/forecast_plan.py")
-        shutil.copyfile(src / "fallback/forecast_plan.py", reader)
-        reader.chmod(0o644)
+    for name in ("forecast_plan.py", "jezsolar_daylight.py"):
+        reader = checked_path(stage, Path("dashboard") / name)
+        if not reader.is_file():
+            shutil.copyfile(src / "fallback" / name, reader)
+            reader.chmod(0o644)
 
 
 def install():
@@ -53,9 +68,10 @@ from datetime import timedelta
 from django.urls import reverse
 from django.utils import timezone
 from dashboard.live import LOCAL
-from jezsolar_reports.report import preview
+from jezsolar_reports.report import evening_due, preview
 from jezsolar_reports.models import ReportSettings
-assert ReportSettings.objects.get(pk=1)
+cfg = ReportSettings.objects.get(pk=1)
+assert evening_due(cfg.next_solar_day).tzinfo
 assert reverse('admin:jezsolar_daily_preview')
 report = preview(timezone.now().astimezone(LOCAL).date() - timedelta(days=1))
 assert bytes(report.workbook).startswith(b'PK')
@@ -94,4 +110,4 @@ print(report.subject)
         shutil.rmtree(stage)
         raise
     print("Предыдущий релиз:", previous)
-    print("DAILY REPORT OK")
+    print("SOLAR EVENING REPORT OK")

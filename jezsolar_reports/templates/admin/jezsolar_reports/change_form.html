@@ -1,15 +1,22 @@
 {% extends "admin/change_form.html" %}
+{% block extrastyle %}
+{{ block.super }}
+<style>
+.report-preview { clear: both; padding-top: 1rem; }
+.report-preview .form-row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+</style>
+{% endblock %}
 {% block content %}
 {{ block.super }}
-<form action="{% url 'admin:jezsolar_daily_preview' %}" method="get">
+<form class="report-preview" action="{% url 'admin:jezsolar_daily_preview' %}" method="get">
   <fieldset class="module aligned"><h2>Проверить отчёт</h2>
     <div class="form-row">
       <label for="report-day">Дата станции</label>
       <input type="date" name="day" id="report-day">
       <button type="submit">Предпросмотр письма</button>
       <button type="submit" name="download" value="xlsx">Скачать Excel</button>
-      <div class="help">Оставьте дату пустой для отчёта за вчера.</div>
     </div>
+    <p class="help">Без даты откроется отчёт за сегодня в режиме «После заката» или за вчера в режиме с заданным временем.</p>
   </fieldset>
 </form>
 {% endblock %}

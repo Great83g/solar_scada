@@ -12,13 +12,13 @@ from django.views.decorators.http import require_safe
 
 from dashboard.live import LOCAL
 from .models import Delivery, ReportSettings
-from .report import XLSX, filename, preview
+from .report import METER_WAIT, XLSX, evening_due, filename, preview
 
 
 class ReportForm(forms.ModelForm):
     class Meta:
         model = ReportSettings
-        fields = ["enabled", "send_at", "recipients"]
+        fields = ["enabled", "mode", "send_at", "recipients"]
 
     def clean_enabled(self):
         enabled = self.cleaned_data["enabled"]
@@ -31,6 +31,26 @@ class ReportForm(forms.ModelForm):
 class ReportAdmin(admin.ModelAdmin):
     form = ReportForm
     change_form_template = "admin/jezsolar_reports/change_form.html"
+
+    fields = ("enabled", "mode", "solar_time", "send_at", "recipients")
+    readonly_fields = ("solar_time",)
+
+    @admin.display(description="Сегодня после заката (UTC+5)")
+    def solar_time(self, obj):
+        due = evening_due(timezone.localdate(timezone=LOCAL))
+        return (f"{due:%d.%m.%Y} с {due:%H:%M}. Если не хватает дневных показаний, "
+                f"ожидаем до {(due + METER_WAIT):%H:%M}.")
+
+    def save_model(self, request, obj, form, change):
+        # Preserve the worker's cursor when an operator edits only the recipients or fixed time.
+        updates = list(form.changed_data)
+        if obj.enabled and obj.mode == ReportSettings.Mode.SOLAR and {"enabled", "mode"}.intersection(updates):
+            obj.next_solar_day = timezone.localdate(timezone=LOCAL)
+            updates.append("next_solar_day")
+        if change:
+            obj.save(update_fields=updates)
+        else:
+            super().save_model(request, obj, form, change)
 
     def has_add_permission(self, request):
         return False
@@ -45,14 +65,17 @@ class ReportAdmin(admin.ModelAdmin):
     def show_report(self, request):
         if not self.has_view_permission(request):
             raise PermissionDenied
-        today = timezone.now().astimezone(LOCAL).date()
+        now = timezone.now().astimezone(LOCAL)
+        today = now.date()
+        solar = ReportSettings.objects.get(pk=1).mode == ReportSettings.Mode.SOLAR
+        default_day = today if solar else today - timedelta(days=1)
         try:
-            day = date.fromisoformat(request.GET["day"]) if request.GET.get("day") else today - timedelta(days=1)
+            day = date.fromisoformat(request.GET["day"]) if request.GET.get("day") else default_day
         except ValueError:
             return HttpResponseBadRequest("Проверьте дату отчёта.")
-        if day >= today:
-            return HttpResponseBadRequest("Выберите завершённые сутки по времени станции.")
-        data = preview(day)
+        if day > today or (day == today and not solar):
+            return HttpResponseBadRequest("Выберите дату в доступном периоде отчёта.")
+        data = preview(day, evening_at=now) if solar else preview(day)
         if request.GET.get("download") == "xlsx":
             response = HttpResponse(bytes(data.workbook), content_type=XLSX)
             response["Content-Disposition"] = f'attachment; filename="{filename(day)}"'

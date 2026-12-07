@@ -18,18 +18,21 @@ from .models import Delivery, ReportArchive, ReportSettings, addresses
 State = Delivery.State
 
 
-def enqueue(day, recipients, now):
+def enqueue(day, recipients, now, *, evening=False):
     existing = set(Delivery.objects.filter(report_id=day).values_list("address_key", flat=True))
     missing = [address for address in recipients if address.casefold() not in existing]
     if not missing:
-        return
+        return True
     with transaction.atomic():
         if not ReportArchive.objects.filter(pk=day).exists():
-            prepared = report.build(day)
+            prepared = report.build(day, evening_at=now, wait_for_meters=True) if evening else report.build(day)
+            if prepared is None:
+                return False
             ReportArchive.objects.get_or_create(day=day, defaults={
                 "subject": prepared.subject, "body": prepared.body, "workbook": prepared.workbook})
         for address in missing:
             Delivery.objects.get_or_create(report_id=day, address_key=address.casefold(), defaults={"recipient": address, "next_attempt": now, "updated": now})
+    return True
 
 
 def make_message(item, config, now):
@@ -83,12 +86,18 @@ def deliver(pk, config, now):
 def tick(now=None):
     now = now or timezone.now()
     local = now.astimezone(LOCAL)
-    settings = ReportSettings.objects.get(pk=1)
-    if not settings.enabled:
-        return
-    recipients = addresses(settings.recipients)
-    if local.time() >= settings.send_at:
-        enqueue(local.date() - timedelta(days=1), recipients, now)
+    with transaction.atomic():
+        settings = ReportSettings.objects.select_for_update().get(pk=1)
+        if not settings.enabled:
+            return
+        recipients = addresses(settings.recipients)
+        if settings.mode == ReportSettings.Mode.SOLAR:
+            day = settings.next_solar_day
+            if day <= local.date() and local >= report.evening_due(day) and enqueue(day, recipients, now, evening=True):
+                settings.next_solar_day = day + timedelta(days=1)
+                settings.save(update_fields=["next_solar_day"])
+        elif local.time() >= settings.send_at:
+            enqueue(local.date() - timedelta(days=1), recipients, now)
     Delivery.objects.filter(state=State.BUSY, updated__lt=now - timedelta(hours=1)).update(
         state=State.UNKNOWN, detail="Отправка прервалась. Проверьте приём по журналу SMTP.", updated=now)
     pending = list(Delivery.objects.filter(state=State.WAIT, next_attempt__lte=now,
