@@ -18,6 +18,8 @@ on:
       - 'tests/jezsolar_daily_reports.py'
       - 'tests/jezsolar_admin_layout.py'
       - 'tests/jezsolar_mobile.py'
+      - 'jezsolar_access/**'
+      - 'tests/jezsolar_phone_qr.py'
       - 'jezsolar_emissions/**'
       - 'tests/jezsolar_emissions_history.py'
       - 'dashboard/templates/dashboard/emissions_*.html'
@@ -60,6 +62,10 @@ jobs:
         run: python tests/jezsolar_daily_reports.py --layout
       - name: Check mobile installation, operator access and offline behavior in Chrome
         run: python tests/jezsolar_mobile.py --browser
+      - name: Verify private QR issuance and public phone enrollment
+        run: |
+          python -m pip install reportlab==4.4.9
+          python tests/jezsolar_phone_qr.py
       - name: Verify hourly emissions, admin and installer
         run: python tests/jezsolar_emissions_history.py
       - name: Verify weather register decoding and PostgreSQL retries

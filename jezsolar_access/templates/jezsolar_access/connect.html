@@ -1,0 +1,17 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Подключить телефон · JezSolar</title>
+<style>*{box-sizing:border-box}body{margin:0;color:#193650;background:#f3f7fb;font:16px/1.55 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}main{background:white;border:1px solid #cbd9e5;border-radius:14px;width:min(93vw,410px);padding:24px}h1{font-size:24px;line-height:1.2;margin:0 0 16px}label{display:block;margin:16px 0 5px}input,button,.launch{font:inherit;padding:11px;border-radius:7px;width:100%}input{border:1px solid #aebecf}button,.launch{display:block;text-align:center;cursor:pointer;border:0;margin:14px 0;color:white;background:#355e94;text-decoration:none}.launch{background:#e8f0fb;color:#214978;font-weight:600}summary{cursor:pointer}code{overflow-wrap:anywhere}p[role=alert]{color:#96372c}</style></head>
+<body><main>
+{% if invalid %}<h1>Приглашение недействительно</h1><p>Если телефон уже подключён, войдите в JezSolar. Для нового подключения попросите администратора выдать свежий QR.</p><a href="/login/">Войти в JezSolar</a>
+{% elif uri %}<h1>Подключить телефон</h1><p>JezSolar · <strong>{{ username }}</strong></p>
+<a class="launch" href="{{ uri }}">Добавить в аутентификатор</a>
+<details><summary>Ввести ключ вручную</summary><p>В приложении выберите ключ по времени. Имя записи — JezSolar {{ username }}.</p><code>{{ secret }}</code></details>
+<form method="post">{% csrf_token %}<input type="hidden" name="stage" value="code"><label for="code">Код из аутентификатора</label>
+<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}<button type="submit">Подтвердить и войти</button></form>
+{% else %}<h1>Подключить телефон к JezSolar</h1><form method="post">{% csrf_token %}
+<input type="hidden" id="ticket" name="ticket" value="{{ ticket }}"><label for="password">Ваш пароль JezSolar</label>
+<input id="password" type="password" name="password" autocomplete="current-password" required>{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<button type="submit">Продолжить</button></form>
+<script>if(location.hash.length>1){document.getElementById('ticket').value=location.hash.slice(1);history.replaceState(null,"",location.pathname+location.search);}</script>
+{% endif %}</main></body></html>

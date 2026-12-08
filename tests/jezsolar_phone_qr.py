@@ -1,0 +1,151 @@
+"""Exercise Django admin issuance, phone onboarding and the existing public OTP gate together."""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from io import BytesIO
+from pathlib import Path
+import sys
+import tempfile
+import time
+from urllib.parse import parse_qs, urlparse
+
+from django.conf import settings
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "deploy/jezsolar/public-web"))
+STATE = tempfile.TemporaryDirectory()
+settings.configure(SECRET_KEY="test-only", ROOT_URLCONF=__name__, USE_TZ=True, ALLOWED_HOSTS=["testserver"],
+    JEZSOLAR_INVITE_HOST="test.example", OTP_FILE=STATE.name + "/devices.sqlite3", STATIC_URL="/static/",
+    DATABASES={"default":{"ENGINE":"django.db.backends.sqlite3","NAME":":memory:"}},
+    INSTALLED_APPS=["django.contrib.admin","django.contrib.auth","django.contrib.contenttypes",
+                    "django.contrib.sessions","django.contrib.messages","jezsolar_access"],
+    MIDDLEWARE=["django.contrib.sessions.middleware.SessionMiddleware","django.middleware.csrf.CsrfViewMiddleware",
+                "django.contrib.auth.middleware.AuthenticationMiddleware","django.contrib.messages.middleware.MessageMiddleware",
+                "jezsolar_access.public.InvitationMiddleware"],
+    TEMPLATES=[{"BACKEND":"django.template.backends.django.DjangoTemplates","APP_DIRS":True,
+                "DIRS":[ROOT/"deploy/jezsolar/public-web/webapp/templates"],"OPTIONS":{"context_processors":[
+                    "django.template.context_processors.request","django.contrib.auth.context_processors.auth",
+                    "django.contrib.messages.context_processors.messages"]}}],
+    PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
+import django
+django.setup()
+from django.contrib import admin
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.http import HttpResponse
+from django.test import Client, TestCase, override_settings
+from django.urls import path, reverse
+from jezsolar_access import invitations
+from jezsolar_access.admin_views import issue_qr
+from webapp import otp, views
+
+urlpatterns = [path("admin/auth/user/<int:pk>/phone/", admin.site.admin_view(issue_qr), name="jezsolar_issue_qr"),
+               path("admin/",admin.site.urls),path("login/",views.signin,name="public_login"),
+               path("",lambda request: HttpResponse("station"))]
+CONNECT = "/login/?connect=1"
+GATE = [*settings.MIDDLEWARE,"webapp.views.PublicGate"]
+
+
+class Access(TestCase):
+    def setUp(self):
+        Path(settings.OTP_FILE).unlink(missing_ok=True)
+        otp.init(settings.OTP_FILE)
+        users=get_user_model().objects
+        self.employee=users.create_user("employee",password="employee-password")
+        self.manager=users.create_superuser("operator-admin", password="other-password")
+        self.client.force_login(self.manager)
+        self.url=reverse("jezsolar_issue_qr", args=[self.employee.pk])
+
+    def ticket(self, **kwargs):
+        response=self.client.post(self.url, kwargs)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("no-store",response["Cache-Control"])
+        self.assertTrue(response.context["qr"].startswith("data:image/png;base64,"))
+        return urlparse(response.context["invite"]).fragment
+
+    def test_admin_controls(self):
+        self.assertContains(self.client.get(reverse("admin:auth_user_change",args=[self.employee.pk])),
+                            "Подключить телефон по QR",count=1)
+        self.assertEqual(self.client.get(self.url).status_code,405)
+        csrf=Client(enforce_csrf_checks=True)
+        csrf.force_login(self.manager)
+        self.assertEqual(csrf.post(self.url).status_code,403)
+        self.employee.is_staff=True
+        self.employee.save()
+        self.client.force_login(self.employee)
+        self.assertEqual(self.client.post(self.url).status_code,403)
+
+    def test_mobile_signup(self):
+        from PIL import Image
+        invite=self.client.post(self.url).context
+        png=base64.b64decode(invite['qr'].split(',')[1])
+        with Image.open(BytesIO(png)) as img:
+            self.assertEqual(img.format,'PNG')
+        ticket=urlparse(invite['invite']).fragment
+        self.assertNotIn("otpauth",invite["invite"])
+        with override_settings(MIDDLEWARE=GATE):
+            phone=Client(enforce_csrf_checks=True)
+            self.assertContains(phone.get(CONNECT),"Ваш пароль JezSolar")
+            def post(data):
+                return phone.post(CONNECT,data,HTTP_X_CSRFTOKEN=phone.cookies['csrftoken'].value)
+            self.assertIsNone(post({"ticket":ticket,"password":"incorrect"}).context.get("secret"))
+            account=post({"ticket":ticket,"password":"employee-password"})
+            self.assertEqual(account.status_code,302)
+            account=phone.get(account["Location"])
+            self.assertIn("no-store",account["Cache-Control"])
+            uri=urlparse(account.context["uri"])
+            self.assertEqual(uri.path,"/JezSolar:employee")
+            secret=parse_qs(uri.query)["secret"][0]
+            self.assertEqual(phone.get("/").status_code,302)
+            code=otp.code(secret,int(time.time())//30)
+            self.assertContains(post({"stage":"code","code":"!"}),"Введите текущий код")
+            self.assertEqual(post({"stage":"code","code":code}).status_code,302)
+            self.assertEqual(phone.get("/").status_code,200)
+            self.assertTrue(post({"ticket":ticket,"password":"employee-password"}).context["invalid"])
+            self.assertIsNone(otp.redeem(settings.OTP_FILE,self.employee.pk,code))
+            self.assertTrue(otp.redeem(settings.OTP_FILE,self.employee.pk,
+                otp.code(secret,int(time.time())//30+1),now=time.time()+30))
+
+    def test_reissue_expiry_and_legacy_revoke(self):
+        first=self.ticket()
+        with closing(invitations.connect()) as db:
+            placeholder=db.execute("SELECT secret FROM device WHERE uid=?", (str(self.employee.pk),)).fetchone()[0]
+        self.assertIsNone(otp.redeem(settings.OTP_FILE,self.employee.pk,otp.code(placeholder,int(time.time())//30)))
+        second=self.ticket()
+        phone=Client()
+        def invalid(t):
+            self.assertTrue(phone.post(CONNECT,{"ticket":t,"password":"employee-password"}).context["invalid"])
+        invalid(first)
+        with closing(invitations.connect()) as db, db:
+            db.execute("UPDATE device_invite SET expires=0")
+        invalid(second)
+        ticket=self.ticket()
+        with closing(invitations.connect()) as db, db:
+            db.execute("DELETE FROM device WHERE uid=?",(str(self.employee.pk),))
+        invalid(ticket)
+        original=otp.new_secret()
+        otp.store(settings.OTP_FILE,self.employee.pk,original,0)
+        revision=otp.version(settings.OTP_FILE,self.employee.pk)
+        confirmation=self.client.post(self.url)
+        self.assertFalse(confirmation.context.get('invite'))
+        self.ticket(replace=revision)
+        self.assertEqual(otp.version(settings.OTP_FILE,self.employee.pk),revision)
+        self.assertEqual(otp.redeem(settings.OTP_FILE,self.employee.pk,
+                         otp.code(original,int(time.time())//30)),revision)
+
+    def test_single_atomic_winner_and_password_change(self):
+        ticket=self.ticket()
+        phone=Client()
+        phone.post(CONNECT,{"ticket":ticket,"password":"employee-password"})
+        self.employee.set_password("changed-password")
+        self.employee.save()
+        self.assertTrue(phone.post(CONNECT,{"stage":"code","code":"123456"}).context["invalid"])
+        token=ticket.split('.',1)[1]
+        def finalize(_):
+            return invitations.confirm(self.employee,token,otp.new_secret(),1)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sum(v is not None for v in pool.map(finalize,range(2))),1)
+
+
+if __name__=="__main__":
+    call_command("test",__name__,verbosity=1,interactive=False)

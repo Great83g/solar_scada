@@ -1,0 +1,17 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h2>{{ employee.get_username }}</h2>
+{% if current %}
+<p>У сотрудника уже привязан телефон. Прежний телефон будет работать до подтверждения нового.</p>
+<form method="post">{% csrf_token %}<input type="hidden" name="replace" value="{{ current }}"><button type="submit" class="button">Выдать QR для замены телефона</button></form>
+{% else %}
+<p>Покажите QR сотруднику или отправьте ему ссылку лично. Приглашение действует {{ minutes }} минут до первого подключения.</p>
+<p><img src="{{ qr }}" alt="QR для подключения {{ employee.get_username }}" style="max-width:100%;width:280px"></p>
+<p><a download="JezSolar-{{ employee.get_username }}.png" href="{{ qr }}">Скачать QR-код</a></p>
+<label for="invite-link">Ссылка для телефона</label><br>
+<input id="invite-link" readonly value="{{ invite }}" style="width:min(36rem,90%)">
+<button type="button" id="copy-link">Скопировать ссылку</button><span role="status" id="status"></span>
+<script>document.getElementById('copy-link').onclick=async function(){const input=document.getElementById('invite-link');input.select();try{await navigator.clipboard.writeText(input.value);document.getElementById('status').textContent=' Ссылка скопирована';}catch{document.getElementById('status').textContent=' Нажмите Ctrl+C для копирования';}};</script>
+{% endif %}
+<p><a href="{% url 'admin:auth_user_change' employee.pk %}">Вернуться к пользователю</a></p>
+{% endblock %}
