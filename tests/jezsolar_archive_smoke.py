@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from openpyxl import load_workbook
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 import json
@@ -90,7 +91,7 @@ class ImportTests(unittest.TestCase):
 
             def cells(response):
                 with ZipFile(io.BytesIO(response.content)) as book:
-                    sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
+                    sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet2.xml"))
                 return [{cell.attrib["r"]: "".join(cell.itertext()) for cell in row}
                         for row in sheet.findall(f".//{{{SHEET}}}row")]
 
@@ -105,6 +106,50 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(report[3]["J4"], "Нет данных")
             ten_minutes = cells(request(export_history, "2026-11-01", "2026-11-01", "10"))
             self.assertEqual((ten_minutes[1]["C2"], ten_minutes[1]["D2"]), ("6", "1"))
+            def workbook(response):
+                return load_workbook(io.BytesIO(response.content), data_only=True)
+
+            month = workbook(response)
+            self.assertEqual(month.sheetnames, ["Сводка", "История мощности"])
+            self.assertEqual(month.active["C5"].value, 12.34567)
+            self.assertEqual(month.active["C6"].value, "2 из 720 · неполный период")
+            self.assertFalse(month.active._charts)
+            month.close()
+
+            # The irradiance register uses measured ten-minute slots. A quality-checked
+            # archive mean replaces the live value for the same slot; it isn't counted twice.
+            c.execute("""CREATE TABLE telemetry_jezsolar_meteo
+                      (slot_start timestamptz, input_register int, reported_value float8, unit text, quality text)""")
+            c.execute("""CREATE TABLE jezsolar_meteo_archive
+                      (slot timestamptz, device text, channel text, kind text, aggregation text,
+                       interval_seconds int, quality text, value numeric, unit text)""")
+            c.executemany("INSERT INTO telemetry_jezsolar_meteo VALUES (%s,100,%s,'W/m²',%s)",
+                          [(first + timedelta(minutes=n*10), n*10, "reported" if n != 7 else "unavailable")
+                           for n in range(8)])
+            c.execute("""INSERT INTO jezsolar_meteo_archive VALUES
+                      (%s,'D222152','Solar Sensor;solar_irradiance','statistics','Avg',600,'reported',70,'W/m²')""",
+                      [first + timedelta(minutes=10)])
+            for step in ("10", "60"):
+                day = workbook(request(export_history, "2026-11-01", "2026-11-01", step))
+                summary, detail = day.worksheets
+                self.assertEqual(summary["C5"].value, float(chart["history_energy_kwh"]))
+                self.assertEqual(summary["C6"].value, "2 из 24 · неполный период")
+                self.assertEqual(len(summary._charts), 1)
+                parts = summary._charts[0]._charts
+                self.assertEqual([p.series[0].val.numRef.f for p in parts],
+                                 [f"'История мощности'!$C$2:$C${detail.max_row}", f"'История мощности'!$K$2:$K${detail.max_row}"])
+                self.assertEqual(sum(cell.value for cell in detail["L"][1:] if cell.value is not None), 12.34567)
+                self.assertEqual(detail["L2"].value, 0)
+                if step == "10":
+                    self.assertEqual((detail["K2"].value, detail["K3"].value, detail["K9"].value), (0, 70, None))
+                    self.assertIsNone(detail["L3"].value)
+                else:
+                    self.assertEqual(detail["K2"].value, 35)
+                    self.assertIsNone(detail["K3"].value)
+                day.close()
+            empty = workbook(request(export_history, "2026-11-02", "2026-11-02", "60"))
+            self.assertEqual(empty.active["C5"].value, "Нет данных")
+            empty.close()
             three_months = json.loads(request(data, "2026-09-01", "2026-11-30", "60").content)
             self.assertEqual(len(three_months["history"]), 91 * 24)
             self.assertEqual(three_months["history"][-1]["date"], "2026-11-30")
@@ -184,7 +229,7 @@ class ImportTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    settings.configure(SECRET_KEY="test", USE_TZ=True, INSTALLED_APPS=["django.contrib.contenttypes","django.contrib.auth"],
+    settings.configure(SECRET_KEY="test", USE_TZ=True, INSTALLED_APPS=["django.contrib.contenttypes","django.contrib.auth","operator_plan"],
                        DATABASES={"default": {"ENGINE":"django.db.backends.postgresql", "NAME":"solar_scada",
                                              "HOST":os.environ["PGHOST"],"USER":os.environ["PGUSER"],
                                              "PASSWORD":os.environ["PGPASSWORD"]}})

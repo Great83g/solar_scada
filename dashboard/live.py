@@ -14,8 +14,6 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
-from .report import workbook
-
 LOCAL = ZoneInfo("Asia/Almaty")
 UNITS = {2: "COM1-12", 1: "COM1-13", 3: "COM1-14",
          5: "COM2-12", 4: "COM2-13", 6: "COM2-14"}
@@ -343,6 +341,8 @@ def live_inverters(cursor, start, end, interval):
 @require_GET
 @never_cache
 def export_history(request):
+    from .station_excel import history_workbook, solar_intervals
+
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Требуется вход."}, status=403)
     try:
@@ -352,15 +352,19 @@ def export_history(request):
     try:
         with connection.cursor() as cursor:
             has_live, has_archive = available_tables(cursor)
-            history, _ = read_history(cursor, start, end, interval, has_archive, has_live)
+            history, hours = read_history(cursor, start, end, interval, has_archive, has_live)
+            sun = solar_intervals(cursor, start, end, interval)
             live = live_inverters(cursor, start, end, interval) if has_live else {}
             archive = archived_inverters(cursor, start, end, interval) if has_archive else {}
     except DatabaseError:
         return JsonResponse({"error": "Не удалось прочитать телеметрию из базы."}, status=503)
 
+    energy = {slot: kw for slot, count, kw, _ in hours if count == len(UNITS) and kw is not None}
+
     def rows():
         yield ("Дата", "Время станции", "Станция, кВт",
-               *(f"{name}, кВт" for name in UNITS.values()), "Полнота данных")
+               *(f"{name}, кВт" for name in UNITS.values()), "Полнота данных",
+               "Иррадиация, Вт/м²", "Выработка за час, кВт·ч")
         for slot, count, power, source in complete_slots(history, start, end, interval):
             local = slot.astimezone(LOCAL)
             station = power if count == len(UNITS) else None
@@ -376,9 +380,10 @@ def export_history(request):
                 quality = "Неполные"
             else:
                 quality = "Нет данных"
-            yield (local.date().isoformat(), local.strftime("%H:%M"), station, *devices, quality)
+            yield (local.date().isoformat(), local.strftime("%H:%M"), station, *devices, quality,
+                   sun.get(slot), energy.get(slot))
 
-    response = HttpResponse(workbook(rows()),
+    response = HttpResponse(history_workbook(rows(), start.date(), end.date() - timedelta(days=1), interval),
                             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     last = end.date() - timedelta(days=1)
     response["Content-Disposition"] = f'attachment; filename="JezSolar_{start.date()}_{last}_{interval}min.xlsx"'
