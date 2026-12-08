@@ -1,7 +1,8 @@
-"""Replace only the history export on a staged copy of the current station release."""
+"""Replace one Excel export on a staged copy of the current station release."""
 import ast
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -10,42 +11,41 @@ import tempfile
 from station_release import BASE, CURRENT, PUBLIC, WEB, active, as_scada, check_web, checked_path, run, switch
 
 HERE = Path(__file__).resolve().parent
-# export_history as shipped on the station before this update (body only).
-ORIGINAL = "2f068ecba174998ff179077544e8352892a60305584261ed738c8c542c454efd"
+EXPORT = json.loads((HERE / "export.json").read_text())
 
 
 def export_lines(text):
     functions = [node for node in ast.parse(text).body if isinstance(node, ast.FunctionDef)
-                 and node.name == "export_history"]
+                 and node.name == EXPORT["function"]]
     if len(functions) != 1:
         raise RuntimeError("Не удалось определить функцию выгрузки на станции.")
     return slice(functions[0].lineno - 1, functions[0].end_lineno)
 
 
 def apply(stage):
-    live = checked_path(stage, "dashboard/live.py")
-    lines = live.read_text().splitlines(keepends=True)
+    view = checked_path(stage, "dashboard/" + EXPORT["module"])
+    lines = view.read_text().splitlines(keepends=True)
     segment = export_lines("".join(lines))
     old = "".join(lines[segment])
     new = (HERE / "export.txt").read_text()
-    if old != new and hashlib.sha256(old.encode()).hexdigest() != ORIGINAL:
-        raise RuntimeError("На станции изменена сама функция export_history. Требуется сверка.")
-    target = checked_path(stage, "dashboard/station_excel.py")
-    source = (HERE / "station_excel.py").read_bytes()
+    if old != new and hashlib.sha256(old.encode()).hexdigest() != EXPORT["original"]:
+        raise RuntimeError(f"На станции изменена функция {EXPORT['function']}. Требуется сверка.")
+    target = checked_path(stage, "dashboard/" + EXPORT["writer"])
+    source = (HERE / EXPORT["writer"]).read_bytes()
     if target.exists() and target.read_bytes() != source:
-        raise RuntimeError("На станции есть другая версия station_excel.py.")
+        raise RuntimeError(f"На станции есть другая версия {target.name}.")
     if target.is_file() and old == new and (stage / "xlsxwriter").is_dir():
         return False
     target.write_bytes(source)
     lines[segment] = [new]
-    live.write_text("".join(lines))
+    view.write_text("".join(lines))
     vendor = checked_path(stage, "xlsxwriter")
     if not vendor.exists():
         shutil.copytree(HERE / "xlsxwriter", vendor)
     return True
 
 
-CHECK = """import django
+HISTORY_CHECK = """import django
 django.setup()
 from datetime import timedelta
 from io import BytesIO
@@ -66,6 +66,20 @@ for step in ('10', '60'):
 """
 
 
+FORECAST_CHECK = """import django
+django.setup()
+from datetime import date
+from io import BytesIO
+from zipfile import ZipFile
+from django.urls import resolve
+from dashboard import forecast
+assert resolve('/forecast/').func is forecast.overview
+data = forecast.hourly_sheet(date(2026, 1, 1), [None, 0, 100] + [None] * 21, 'InTech')
+with ZipFile(BytesIO(data)) as book:
+    assert book.testzip() is None and 'xl/charts/chart1.xml' in book.namelist()
+"""
+
+
 def install():
     if os.geteuid() != 0 or not CURRENT.is_symlink() or not active(WEB):
         raise RuntimeError("Для обновления нужен работающий веб-интерфейс станции и sudo.")
@@ -77,7 +91,7 @@ def install():
         run("cp", "-a", str(previous) + "/.", stage)
         stage.chmod(0o755)
         changed = apply(stage)
-        as_scada(stage, "-c", CHECK)
+        as_scada(stage, "-c", FORECAST_CHECK if EXPORT["function"] == "hourly_sheet" else HISTORY_CHECK)
         if changed:
             switch(stage)
             switched = True
@@ -96,7 +110,7 @@ def install():
     finally:
         if not switched:
             shutil.rmtree(stage)
-    print("JEZSOLAR EXCEL OK")
+    print("JEZSOLAR FORECAST EXCEL OK" if EXPORT["function"] == "hourly_sheet" else "JEZSOLAR EXCEL OK")
 
 
 if __name__ == "__main__":

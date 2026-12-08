@@ -1,6 +1,7 @@
 """Package the dashboard export and its offline Python writer for the station."""
 import argparse
 import ast
+import json
 from importlib.metadata import distribution
 from io import BytesIO
 from pathlib import Path
@@ -19,33 +20,45 @@ with tempfile.TemporaryDirectory(prefix='jezsolar-excel-') as tmp:
 """
 
 
-def build(output):
+def build(output, forecast=False):
+    if forecast:
+        module, function, writer_file = "forecast.py", "hourly_sheet", "forecast_excel.py"
+        original = "a547789eb72086df86682d71a3d2b7e56eaa27fdd8d38f3f98a19c962647f868"
+        package, launcher = "JezSolarForecastExcel", "01_INSTALL_FORECAST_EXCEL.cmd"
+    else:
+        module, function, writer_file = "live.py", "export_history", "station_excel.py"
+        original = "2f068ecba174998ff179077544e8352892a60305584261ed738c8c542c454efd"
+        package, launcher = "JezSolarStationExcel", "01_INSTALL_EXCEL.cmd"
     writer = distribution("XlsxWriter")
     if writer.version != "3.2.9":
         raise RuntimeError("Build with XlsxWriter 3.2.9 from requirements.txt.")
-    source = (ROOT / "dashboard/live.py").read_text()
+    source = (ROOT / "dashboard" / module).read_text()
     export = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
-                  and node.name == "export_history")
+                  and node.name == function)
     payload = BytesIO()
     with ZipFile(payload, "w", ZIP_DEFLATED) as app:
         app.writestr("__main__.py", ENTRY)
+        app.writestr("export.json", json.dumps({"module": module, "function": function,
+                                                "writer": writer_file, "original": original}))
         app.writestr("export.txt", ast.get_source_segment(source, export) + "\n")
         app.write(HERE / "install.py", "install.py")
         app.write(HERE.parent / "camera-settings/install.py", "station_release.py")
-        app.write(ROOT / "dashboard/station_excel.py", "station_excel.py")
+        app.write(ROOT / "dashboard" / writer_file, writer_file)
         for file in writer.files:
             if file.parts[0] == "xlsxwriter" and file.suffix == ".py":
                 app.write(writer.locate_file(file), file.as_posix())
         app.writestr("xlsxwriter/LICENSE.txt", writer.read_text("LICENSE.txt"))
     with ZipFile(output, "w", ZIP_DEFLATED) as bundle:
-        bundle.writestr("JezSolarStationExcel.pyz", payload.getvalue())
+        bundle.writestr(package + ".pyz", payload.getvalue())
         cmd = HERE.parent / "camera-settings/01_CAMERA_SETTINGS.cmd"
-        script = (HERE.parent / "mobile/install.ps1").read_text().replace("JezSolarMobile", "JezSolarStationExcel")
-        for name, content in (("01_INSTALL_EXCEL.cmd", cmd.read_text()), ("install.ps1", script)):
+        script = (HERE.parent / "mobile/install.ps1").read_text().replace("JezSolarMobile", package)
+        for name, content in ((launcher, cmd.read_text()), ("install.ps1", script)):
             bundle.writestr(name, content.replace("\n", "\r\n").encode("ascii"))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    build(parser.parse_args().output)
+    parser.add_argument("--forecast", action="store_true", help="Package the hourly forecast export")
+    args = parser.parse_args()
+    build(args.output, args.forecast)

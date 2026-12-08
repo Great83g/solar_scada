@@ -1,5 +1,5 @@
 """Station-wide operator forecast and measured SmartLogger power."""
-from datetime import date, datetime, time, timedelta, timezone as datetime_timezone
+from datetime import date, datetime, time, timedelta
 
 from django.contrib.auth.decorators import login_required
 from django.db import connection
@@ -12,7 +12,6 @@ from django.views.decorators.http import require_GET
 from . import live
 from .forecast_plan import day_plan
 from .jezsolar_daylight import window
-from .xlsx import workbook
 from operator_plan.models import IrradianceDay, MorningDay, PlanSync
 from operator_plan.irradiance import issued_sun, measured_sun
 
@@ -24,20 +23,9 @@ def excel(content, filename):
 
 
 def hourly_sheet(day, slots, label):
-    rows = [("Дата станции", "Интервал (UTC+5)", "План, МВт (сред.)", "Энергия, кВт·ч", "Энергия, МВт·ч", "Дата UTC", "Интервал UTC", "Источник")]
-    def interval(h):
-        return f"{h:02}:00–{h+1:02}:00"
+    from .forecast_excel import forecast_workbook
 
-    for hour, energy in enumerate(slots):
-        start = datetime.combine(day, time(hour), live.LOCAL)
-        universal = start.astimezone(datetime_timezone.utc)
-        mwh = energy / 1000 if energy is not None else None
-        rows.append((day.isoformat(), interval(hour), mwh, energy, mwh, universal.date().isoformat(),
-                     interval(universal.hour), label))
-    known = [v for v in slots if v is not None]
-    rows.append((f"Итого за {len(known)} ч", None, None, ("SUM(D2:D25)", sum(known)),
-                 ("SUM(E2:E25)", sum(known) / 1000), None, None, None))
-    return workbook(rows, sheet_name="Почасовой прогноз", forecast=True)
+    return forecast_workbook(day, slots, label, live.LOCAL)
 
 
 @login_required(login_url="admin:login")
