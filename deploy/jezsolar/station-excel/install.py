@@ -28,13 +28,15 @@ def apply(stage):
     segment = export_lines("".join(lines))
     old = "".join(lines[segment])
     new = (HERE / "export.txt").read_text()
-    if old != new and hashlib.sha256(old.encode()).hexdigest() != EXPORT["original"]:
+    if old != new and hashlib.sha256(old.encode()).hexdigest() not in (EXPORT["original"], EXPORT.get("previous_function")):
         raise RuntimeError(f"На станции изменена функция {EXPORT['function']}. Требуется сверка.")
     target = checked_path(stage, "dashboard/" + EXPORT["writer"])
     source = (HERE / EXPORT["writer"]).read_bytes()
-    if target.exists() and target.read_bytes() != source:
-        raise RuntimeError(f"На станции есть другая версия {target.name}.")
-    if target.is_file() and old == new and (stage / "xlsxwriter").is_dir():
+    existing = target.read_bytes() if target.exists() else None
+    if existing is not None and existing != source:
+        if hashlib.sha256(existing).hexdigest() != EXPORT.get("previous_writer"):
+            raise RuntimeError(f"На станции есть другая версия {target.name}.")
+    if existing == source and old == new and (stage / "xlsxwriter").is_dir():
         return False
     target.write_bytes(source)
     lines[segment] = [new]
@@ -69,6 +71,7 @@ for step in ('10', '60'):
 FORECAST_CHECK = """import django
 django.setup()
 from datetime import date
+from xml.etree import ElementTree as ET
 from io import BytesIO
 from zipfile import ZipFile
 from django.urls import resolve
@@ -76,7 +79,9 @@ from dashboard import forecast
 assert resolve('/forecast/').func is forecast.overview
 data = forecast.hourly_sheet(date(2026, 1, 1), [None, 0, 100] + [None] * 21, 'InTech')
 with ZipFile(BytesIO(data)) as book:
-    assert book.testzip() is None and 'xl/charts/chart1.xml' in book.namelist()
+    assert book.testzip() is None
+    chart = ET.fromstring(book.read('xl/charts/chart1.xml'))
+    assert len(chart.findall('.//{*}lineChart/{*}ser')) == 2
 """
 
 
@@ -110,7 +115,7 @@ def install():
     finally:
         if not switched:
             shutil.rmtree(stage)
-    print("JEZSOLAR FORECAST EXCEL OK" if EXPORT["function"] == "hourly_sheet" else "JEZSOLAR EXCEL OK")
+    print("JEZSOLAR PLAN FACT OK" if EXPORT["function"] == "hourly_sheet" else "JEZSOLAR EXCEL OK")
 
 
 if __name__ == "__main__":

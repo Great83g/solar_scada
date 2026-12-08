@@ -25,7 +25,18 @@ def excel(content, filename):
 def hourly_sheet(day, slots, label):
     from .forecast_excel import forecast_workbook
 
-    return forecast_workbook(day, slots, label, live.LOCAL)
+    start = datetime.combine(day, time.min, live.LOCAL)
+    cutoff = timezone.now().astimezone(live.LOCAL).replace(minute=0, second=0, microsecond=0)
+    end = min(start + timedelta(days=1), cutoff)
+    actual = [None] * 24
+    if start < end:
+        with connection.cursor() as cursor:
+            has_live, has_archive = live.available_tables(cursor)
+            hours = live.hourly_history(cursor, start, end, has_archive, has_live)
+        for stamp, count, value, *_ in hours:
+            if count == len(live.UNITS) and start <= stamp < end:
+                actual[stamp.astimezone(live.LOCAL).hour] = value
+    return forecast_workbook(day, slots, label, live.LOCAL, actual)
 
 
 @login_required(login_url="admin:login")
