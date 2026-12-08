@@ -1,5 +1,6 @@
 """Install into a copy of the current station release, shared by private and public Django."""
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +10,12 @@ from station_release import APP, BASE, CURRENT, PUBLIC, PY, WEB, active, as_scad
 
 HERE = Path(__file__).resolve().parent
 PUBLIC_ROOT = Path("/opt/solar_scada/jezsolar-web/current")
+# Published v1 files that this update is allowed to replace in the staged copy.
+V1_DIGESTS = {
+    "jezsolar_access/admin_views.py": "0c697561b52e8039c672c4264460a304101f4e24cfe6e4e7bfff7cf372fa74e4",
+    "jezsolar_access/public.py": "a76909f0776df33432f45816eeec78bef1fd4031bc819d49fb4d45585635ba64",
+    "jezsolar_access/templates/jezsolar_access/connect.html": "417e9f9b8b32948ec953593a6c5578a7f4281305009305a480ff89efbf51b263",
+}
 PRIVATE_CHECK = """import django; django.setup()
 from django.urls import reverse
 from django.template.loader import get_template
@@ -27,8 +34,14 @@ from django.urls import resolve
 with closing(connect()) as db:
     db.execute('SELECT uid,secret,version,used FROM device LIMIT 0')
 assert resolve('/login/').url_name == 'public_login'
-c=Client(HTTP_HOST=settings.PUBLIC_NAME)
-assert 'Подключить телефон'.encode() in c.get('/login/?connect=1',secure=True).content
+c=Client(enforce_csrf_checks=True, HTTP_HOST=settings.PUBLIC_NAME)
+url='/login/?connect=1'
+page=c.get(url, secure=True)
+assert 'Подключить телефон'.encode() in page.content
+assert page['Referrer-Policy']=='same-origin'
+token=page.cookies[settings.CSRF_COOKIE_NAME].value
+submitted=c.post(url, {'csrfmiddlewaretoken': token}, secure=True, HTTP_REFERER='https://'+settings.PUBLIC_NAME+url)
+assert 'Приглашение недействительно'.encode() in submitted.content and submitted.status_code==200
 assert c.get('/',secure=True).status_code==302
 """
 
@@ -38,11 +51,14 @@ def apply(stage):
     for file in sorted((HERE / "jezsolar_access").rglob("*")):
         if not file.is_file():
             continue
-        dest = checked_path(stage, file.relative_to(HERE))
+        relative = file.relative_to(HERE)
+        dest = checked_path(stage, relative)
         if dest.exists():
-            if dest.read_bytes() != file.read_bytes():
+            contents = dest.read_bytes()
+            if contents == file.read_bytes():
+                continue
+            if hashlib.sha256(contents).hexdigest() != V1_DIGESTS.get(relative.as_posix()):
                 raise RuntimeError(f"На станции есть отдельные изменения в {dest.name}.")
-            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(file, dest)
         changed = True
@@ -91,7 +107,7 @@ def install():
     finally:
         if not switched:
             shutil.rmtree(stage)
-    print("JEZSOLAR PHONE QR OK")
+    print("JEZSOLAR PHONE QR V2 OK")
 
 
 if __name__ == "__main__":

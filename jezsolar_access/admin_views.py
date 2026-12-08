@@ -29,5 +29,5 @@ def issue_qr(request, pk):
         url = f"https://{host}/login/?connect=1#{employee.pk}.{token}"
         context.update(invite=url, qr=png_data(url))
     response = render(request, "jezsolar_access/invitation.html", context)
-    response["Referrer-Policy"] = "no-referrer"
+    response["Referrer-Policy"] = "same-origin"
     return response

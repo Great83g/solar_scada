@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import unittest
 from urllib.parse import parse_qs, urlparse
 
 from django.conf import settings
@@ -33,7 +34,7 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.http import HttpResponse
-from django.test import Client, TestCase, override_settings
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import path, reverse
 from jezsolar_access import invitations
 from jezsolar_access.admin_views import issue_qr
@@ -60,6 +61,7 @@ class Access(TestCase):
         response=self.client.post(self.url, kwargs)
         self.assertEqual(response.status_code,200)
         self.assertIn("no-store",response["Cache-Control"])
+        self.assertEqual(response["Referrer-Policy"], "same-origin")
         self.assertTrue(response.context["qr"].startswith("data:image/png;base64,"))
         return urlparse(response.context["invite"]).fragment
 
@@ -83,15 +85,22 @@ class Access(TestCase):
             self.assertEqual(img.format,'PNG')
         ticket=urlparse(invite['invite']).fragment
         self.assertNotIn("otpauth",invite["invite"])
-        with override_settings(MIDDLEWARE=GATE):
+        with override_settings(MIDDLEWARE=GATE, CSRF_COOKIE_NAME="__Host-jezsolar_csrf", CSRF_COOKIE_SECURE=True):
             phone=Client(enforce_csrf_checks=True)
-            self.assertContains(phone.get(CONNECT),"Ваш пароль JezSolar")
+            form=phone.get(CONNECT,secure=True)
+            self.assertContains(form,"Ваш пароль JezSolar")
+            self.assertEqual(form["Referrer-Policy"], "same-origin")
+            self.assertNotContains(form, 'content="no-referrer"')
+            token=form.context["csrf_token"]
+            self.assertEqual(phone.post(CONNECT,{"csrfmiddlewaretoken":str(token)},secure=True).status_code,403)
+            self.assertEqual(phone.post(CONNECT,{},secure=True,HTTP_ORIGIN="https://testserver").status_code,403)
             def post(data):
-                return phone.post(CONNECT,data,HTTP_X_CSRFTOKEN=phone.cookies['csrftoken'].value)
+                return phone.post(CONNECT, {**data, "csrfmiddlewaretoken": str(token)}, secure=True,
+                                  HTTP_REFERER="https://testserver" + CONNECT)
             self.assertIsNone(post({"ticket":ticket,"password":"incorrect"}).context.get("secret"))
             account=post({"ticket":ticket,"password":"employee-password"})
             self.assertEqual(account.status_code,302)
-            account=phone.get(account["Location"])
+            account=phone.get(account["Location"],secure=True)
             self.assertIn("no-store",account["Cache-Control"])
             uri=urlparse(account.context["uri"])
             self.assertEqual(uri.path,"/JezSolar:employee")
@@ -100,7 +109,8 @@ class Access(TestCase):
             code=otp.code(secret,int(time.time())//30)
             self.assertContains(post({"stage":"code","code":"!"}),"Введите текущий код")
             self.assertEqual(post({"stage":"code","code":code}).status_code,302)
-            self.assertEqual(phone.get("/").status_code,200)
+            self.assertEqual(phone.get("/",secure=True).status_code,200)
+            token=phone.get(CONNECT,secure=True).context["csrf_token"]
             self.assertTrue(post({"ticket":ticket,"password":"employee-password"}).context["invalid"])
             self.assertIsNone(otp.redeem(settings.OTP_FILE,self.employee.pk,code))
             self.assertTrue(otp.redeem(settings.OTP_FILE,self.employee.pk,
@@ -145,6 +155,64 @@ class Access(TestCase):
             return invitations.confirm(self.employee,token,otp.new_secret(),1)
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(sum(v is not None for v in pool.map(finalize,range(2))),1)
+
+
+@unittest.skipUnless("--browser" in sys.argv, "requires Chrome")
+@override_settings(ALLOWED_HOSTS=["127.0.0.1"], MIDDLEWARE=GATE, OTP_FILE=STATE.name + "/browser-devices.sqlite3",
+                 CSRF_COOKIE_NAME="__Host-jezsolar_csrf",
+                 SESSION_COOKIE_NAME="__Host-jezsolar_session", CSRF_COOKIE_SECURE=True, SESSION_COOKIE_SECURE=True)
+class HttpsPhone(TransactionTestCase):
+    def test_browser_submits_password_and_code(self):
+        import ssl
+        import subprocess
+        from socketserver import ThreadingMixIn
+        from shutil import which
+        from threading import Thread
+        from wsgiref.simple_server import WSGIServer, make_server
+        from django.core.wsgi import get_wsgi_application
+        from playwright.sync_api import expect, sync_playwright
+
+        employee = get_user_model().objects.create_user("mobile-operator", password="phone-test-password")
+        otp.init(settings.OTP_FILE)
+        ticket, _ = invitations.issue(employee)
+        cert = Path(STATE.name) / "tls.pem"
+        key = Path(STATE.name) / "tls.key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert)],
+                       check=True, capture_output=True)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        class PhoneServer(ThreadingMixIn, WSGIServer):
+            daemon_threads = True
+
+        with make_server("127.0.0.1", 0, get_wsgi_application(), server_class=PhoneServer) as server:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            server.base_environ["HTTPS"] = "on"
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            base = f"https://127.0.0.1:{server.server_port}"
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(executable_path=which("google-chrome"))
+                    page = browser.new_page(ignore_https_errors=True, viewport={"width": 390, "height": 844},
+                                            is_mobile=True, has_touch=True)
+                    page.goto(f"{base}{CONNECT}#{employee.pk}.{ticket}")
+                    expect(page).to_have_url(base + CONNECT)
+                    page.get_by_label("Ваш пароль JezSolar").fill("incorrect")
+                    page.get_by_role("button", name="Продолжить").click()
+                    expect(page.get_by_role("alert")).to_have_text("Проверьте пароль JezSolar.")
+                    page.get_by_label("Ваш пароль JezSolar").fill("phone-test-password")
+                    page.get_by_role("button", name="Продолжить").click()
+                    link = page.get_by_role("link", name="Добавить в аутентификатор")
+                    secret = parse_qs(urlparse(link.get_attribute("href")).query)["secret"][0]
+                    page.get_by_label("Код из аутентификатора").fill(otp.code(secret, int(time.time()) // 30))
+                    page.get_by_role("button", name="Подтвердить и войти").click()
+                    expect(page).to_have_url(base + "/")
+                    expect(page.locator("body")).to_have_text("station")
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join()
 
 
 if __name__=="__main__":

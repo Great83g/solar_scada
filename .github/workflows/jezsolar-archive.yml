@@ -65,7 +65,7 @@ jobs:
       - name: Verify private QR issuance and public phone enrollment
         run: |
           python -m pip install reportlab==4.4.9
-          python tests/jezsolar_phone_qr.py
+          python tests/jezsolar_phone_qr.py --browser
       - name: Verify hourly emissions, admin and installer
         run: python tests/jezsolar_emissions_history.py
       - name: Verify weather register decoding and PostgreSQL retries

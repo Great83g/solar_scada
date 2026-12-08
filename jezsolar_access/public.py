@@ -20,7 +20,7 @@ SESSION_KEY = "jezsolar_phone_setup"
 
 def page(request, **context):
     response = render(request, "jezsolar_access/connect.html", context)
-    response["Referrer-Policy"] = "no-referrer"
+    response["Referrer-Policy"] = "same-origin"
     return response
 
 
