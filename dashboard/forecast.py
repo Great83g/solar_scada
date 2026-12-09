@@ -9,7 +9,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
-from . import live
+from . import intech_history, live
 from .forecast_plan import day_plan
 from .jezsolar_daylight import window
 from operator_plan.models import IrradianceDay, MorningDay, PlanSync
@@ -54,7 +54,7 @@ def overview(request):
     except (ValueError, OverflowError):
         return HttpResponseBadRequest("Проверьте выбранную дату.")
     choice = request.GET.get("series", "auto")
-    if choice not in {"auto", "final", "plan", "issued"}:
+    if choice not in {"auto", "final", "plan", "issued", "original"}:
         return HttpResponseBadRequest("Неизвестный ряд плана.")
     issues = releases.filter(day=day).order_by("-issue__issued_at", "-issue__report_id")
     if "issue" in request.GET:
@@ -64,14 +64,23 @@ def overview(request):
             raise Http404
     else:
         release = issues.first()
-    slots, label, source, excluded = day_plan(start, end, today, choice, release)
+    snapshot = intech_history.profile(day, choice, "issue" in request.GET)
+    if snapshot:
+        slots, label, detail, record = snapshot
+        source, excluded = choice, False
+        if not release or release.issue.sha256 != record["sha256"]:
+            release = issues.filter(issue__sha256=record["sha256"]).first()
+    else:
+        if choice == "original":
+            return HttpResponseBadRequest("На эту дату нет исходного ряда сверки. Выберите общий прогноз.")
+        slots, label, source, excluded = day_plan(start, end, today, choice, release)
     known = [v for v in slots if v is not None]
     plan_total = sum(known) if known else None
     if request.GET.get("summary") == "1":
         return JsonResponse({"day": day.isoformat(), "total_kwh": plan_total, "hours": len(known)})
     if "download" in request.GET:
         kind = request.GET["download"]
-        if kind == "original" and release and source == "issued":
+        if kind == "original" and release and (source == "issued" or snapshot):
             return excel(bytes(release.issue.attachment), f"InTech_JezSolar_{release.issue.report_id}.xlsx")
         if kind == "hours" and any(v is not None for v in slots):
             return excel(hourly_sheet(day, slots, label), f"JezSolar_{source}_{day}.xlsx")
@@ -101,17 +110,21 @@ def overview(request):
             delta = actual - energy
             pairs.append(delta)
         rows.append((f"{h:02}:00–{h+1:02}:00", energy, actual, delta))
-    if source == "issued":
+    if source == "issued" or (snapshot and release):
         sun_plan = issued_sun(release.issue_id, release.issue.sha256).get(day) if release else None
     else:
         sun_plan = IrradianceDay.objects.filter(pk=day).values_list("hours_wm2", flat=True).first()
-    sync = PlanSync.objects.filter(pk=source).first()
+    sync = None if snapshot else PlanSync.objects.filter(pk=source).first()
+    bounds = window(day, 47.8, 67.64, 'Asia/Almaty')
+    if snapshot:
+        bounds = intech_history.chart_window(bounds, slots)
     return render(request, "dashboard/forecast.html", {
         "excluded": excluded, "date": day.isoformat(), "rows_date": day.strftime("%d.%m.%Y"), "today": today.isoformat(), "tomorrow": tomorrow.isoformat(),
         "upcoming": upcoming, "choice": choice, "source": source, "source_label": label, "sync": sync,
-        "release": release if source == "issued" else None, "choices_issue": source == "issued",
+        "history_note": detail if snapshot else None, "history_report": record["report"] if snapshot else None,
+        "release": release if source == "issued" or snapshot else None, "choices_issue": source == "issued",
         "stale": sync is None or not sync.checked_at or timezone.now() - sync.checked_at > timedelta(hours=2),
-        "rows": rows, "chart": {"daylightHours": window(day, 47.8, 67.64, 'Asia/Almaty'), "plan": [float(v) if v is not None else None for v in slots], "actual": power,
+        "rows": rows, "chart": {"daylightHours": bounds, "plan": [float(v) if v is not None else None for v in slots], "actual": power,
                                 "sunPlan": sun_plan or [None] * 24, "sunActual": sun_actual,
                                 "hourlyActual": hourly_power, "hourlySunActual": hourly_sun},
         "planned": len(known), "observed": len(measured), "paired": len(pairs),

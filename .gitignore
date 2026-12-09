@@ -29,3 +29,6 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# Station-specific InTech data is shipped privately, never as source.
+dashboard/intech_delivery.json
