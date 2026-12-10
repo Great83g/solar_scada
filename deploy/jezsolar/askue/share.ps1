@@ -4,53 +4,49 @@ $ErrorActionPreference = 'Stop'
 $shareName = 'JezSolarASKUE'
 $userName = 'JezAskueRO'
 if (-not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq 'FILE_SERVER')) {
-    throw 'Run this on FILE_SERVER, not inside the Outlook VM.'
+    throw 'Запустите на FILE_SERVER, где находится ftp, вне виртуальной машины Outlook.'
 }
 $root = (Get-SmbShare -Name ftp).Path
-if ($root -notmatch '^[A-Za-z]:\\' -or $root.TrimEnd('\').Length -le 2) {
-    throw 'Expected ftp on a local folder. Ask the Windows administrator to create the separate share.'
+if ($root -notmatch '^[A-Za-z]:\\') { throw 'У папки ftp нет локального пути.' }
+$folder = Join-Path $root 'ASKUE_JezSolar'
+$dir = Get-Item -LiteralPath $folder
+if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Не найдена обычная подпапка АСКУЭ. Проверьте шаг 01.'
 }
-# Keep mail out of the published FTP tree, on the same Windows volume.
-$folder = Join-Path ([IO.Path]::GetDirectoryName($root.TrimEnd('\'))) $shareName
-if ((Get-SmbShare -Name $shareName -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $folder) -or (Get-LocalUser -Name $userName -ErrorAction SilentlyContinue)) {
-    throw 'Folder, share or reader already exists. Nothing changed. If already installed, continue with 02.'
+$current = Get-SmbShare -Name $shareName -ErrorAction SilentlyContinue
+$user = Get-LocalUser -Name $userName -ErrorAction SilentlyContinue
+if ($current -or $user) {
+    if ($current -and $user -and $current.Path -eq $folder -and $current.EncryptData) {
+        $grants = @(Get-SmbShareAccess -Name $shareName)
+        if ($grants.Count -eq 1 -and $grants[0].AccountName -eq $user.SID.Translate([Security.Principal.NTAccount]).Value -and $grants[0].AccessRight -eq 'Read' -and $grants[0].AccessControlType -eq 'Allow') {
+            Write-Host "SHARE OK  $folder  (уже подключено, изменений нет)" -ForegroundColor Green
+            return
+        }
+    }
+    throw 'Совпадение с существующим пользователем или ресурсом. Ничего не изменено. Проверьте пути и права.'
 }
-$writer = (Read-Host 'Account used by Outlook VM to access ftp (SERVER\user or DOMAIN\user)').Trim()
-if ($writer -notmatch '^[^\\*?]+\\[^\\*?]+$') { throw 'Use SERVER\user or DOMAIN\user.' }
-$nt = [Security.Principal.NTAccount]::new($writer)
-$sid = $nt.Translate([Security.Principal.SecurityIdentifier])
-if ($sid.Value -notmatch '^S-1-5-21-(\d+-){3}\d+$' -or $sid.Value -match '-501$') { throw 'Specify an individual Windows account.' }
-$writer = $sid.Translate([Security.Principal.NTAccount]).Value
-$admins = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
-$system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
-$adminGroup = $admins.Translate([Security.Principal.NTAccount]).Value
-Write-Host "New folder: $folder   Writer: $writer   Read only: $userName"
-$pw = Read-Host 'New unique password for JezAskueRO (min 16 characters, also used at step 03)' -AsSecureString
-if ($pw.Length -lt 16) { throw 'Password too short.' }
+Write-Host "Доступ на чтение для SCADA к существующей папке $folder"
+$pw = Read-Host 'Задайте новый отдельный пароль JezAskueRO, от 16 символов. Сохраните для шага 04' -AsSecureString
+if ($pw.Length -lt 16) { throw 'Пароль слишком короткий.' }
 $created = $null
-$dirCreated = $false
+$granted = $false
 try {
     $created = New-LocalUser -Name $userName -Password $pw -Description 'Read JezSolar metering XLSX via SMB' -UserMayNotChangePassword
-    $acl = [Security.AccessControl.DirectorySecurity]::new()
-    $acl.SetAccessRuleProtection($true,$false)
-    function Add-ReportPermission($who,$rights) {
-        $rule = [Security.AccessControl.FileSystemAccessRule]::new($who,$rights,'ContainerInherit, ObjectInherit','None','Allow')
-        $acl.AddAccessRule($rule)
-    }
-    Add-ReportPermission $admins 'FullControl'
-    Add-ReportPermission $system 'FullControl'
-    Add-ReportPermission $sid 'Modify'
-    Add-ReportPermission $created.SID 'ReadAndExecute'
-    if (Test-Path -LiteralPath $folder) { throw 'Folder appeared during installation.' }
-    [IO.Directory]::CreateDirectory($folder,$acl) | Out-Null
-    $dirCreated = $true
     $reader = $created.SID.Translate([Security.Principal.NTAccount]).Value
-    New-SmbShare -Name $shareName -Path $folder -ReadAccess $reader -ChangeAccess $writer -FullAccess $adminGroup -EncryptData $true -CachingMode None | Out-Null
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new($created.SID,'ReadAndExecute','ContainerInherit, ObjectInherit','None','Allow')
+    $acl = Get-Acl -LiteralPath $folder
+    $acl.AddAccessRule($rule)
+    Set-Acl -LiteralPath $folder -AclObject $acl
+    $granted = $true
+    New-SmbShare -Name $shareName -Path $folder -ReadAccess $reader -EncryptData $true -CachingMode None | Out-Null
 } catch {
-    # Only clean up objects this run just created, and never remove a nonempty directory.
-    if (-not (Get-SmbShare -Name $shareName -ErrorAction SilentlyContinue)) {
-        if ($created) { Remove-LocalUser -SID $created.SID -ErrorAction SilentlyContinue }
-        if ($dirCreated) { [IO.Directory]::Delete($folder,$false) }
+    if ($created -and -not (Get-SmbShare -Name $shareName -ErrorAction SilentlyContinue)) {
+        if ($granted) {
+            $acl = Get-Acl -LiteralPath $folder
+            $acl.RemoveAccessRuleSpecific($rule)
+            Set-Acl -LiteralPath $folder -AclObject $acl
+        }
+        Remove-LocalUser -SID $created.SID
     }
     throw
 } finally { $pw.Dispose() }

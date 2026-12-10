@@ -50,7 +50,7 @@ for f in sorted(files,reverse=True):
     print('ASKUE SMB OK',day,len(hours),'hours')
     break
 else:
-    raise SystemExit("Нет корректного XLSX. Сначала выполните проверку папки на машине Outlook.")
+    raise SystemExit("Нет корректного XLSX. Загрузите историю через 02_HISTORY на машине Outlook.")
 """
 STATUS = """import django
 django.setup()

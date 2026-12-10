@@ -45,15 +45,11 @@ def windows(s):
 
 def build(args):
     server = str(IPv4Address(args.server))
-    for mail in (args.mailbox,args.sender,args.target):
+    for mail in (args.mailbox,args.sender):
         if not re.fullmatch(r'[\w.+-]+@[\w.-]+',mail):
             raise ValueError('Check email address')
     pkg = payload(server)
-    xlsx = args.sample.read_bytes()
-    if not xlsx.startswith(b'PK') or args.sample.suffix.lower()!='.xlsx':
-        raise ValueError('Expected a metering report')
     private = dict(FILE_SERVER=server, SOURCE_MAILBOX=args.mailbox, REPORT_SENDER=args.sender,
-                   TARGET_MAILBOX=args.target,SAMPLE_HASH=sha256(xlsx).hexdigest(),
                    PACKAGE_DIGEST=sha256(pkg).hexdigest())
 
     def fill(text):
@@ -64,9 +60,8 @@ def build(args):
     with ZipFile(args.out,'w',ZIP_DEFLATED) as z:
         z.writestr('СТАРТ.txt',fill((HERE/'start.txt').read_text()))
         z.writestr('JezSolarAskue.pyz',pkg)
-        z.writestr('sample/'+args.sample.name, xlsx)
-        for cmd,script in [('00_ACCOUNT','account'),('01_SHARE','share'),('02_TEST_FOLDER','test-folder'),('03_INSTALL_SCADA','install-scada')]:
-            if cmd.startswith('03'):
+        for cmd,script in [('01_FOLDER','folder'),('02_HISTORY','archive'),('03_READ_ONLY','share'),('04_INSTALL_SCADA','install-scada')]:
+            if cmd.startswith('04'):
                 raw = (HERE.parent/'intech-history'/'refresh.ps1').read_text()
                 raw = raw.replace('JezSolarHistory','JezSolarAskue').replace('Open Forecast > 07.12.2026 > General forecast.', 'Open JezSolar > ASKUE.')
             else:
@@ -79,6 +74,6 @@ def build(args):
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser()
-    for key in ('server','mailbox','sender','target','sample','out'):
-        ap.add_argument('--'+key,required=True,type=Path if key in ('sample','out') else str)
+    for key in ('server','mailbox','sender','out'):
+        ap.add_argument('--'+key,required=True,type=Path if key=='out' else str)
     build(ap.parse_args())
