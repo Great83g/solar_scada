@@ -25,7 +25,7 @@ settings.configure(SECRET_KEY="local-test-only", ROOT_URLCONF="webapp.urls", TIM
     STATIC_URL="/static/", MEDIA_URL="/media/",
     ALLOWED_HOSTS=["testserver", "localhost"], OTP_FILE=TEMP.name + "/devices.sqlite3",
     INSTALLED_APPS=["django.contrib.auth", "django.contrib.sessions", "django.contrib.contenttypes", "dashboard",
-                    "operator_plan", "jezsolar_camera", "jezsolar_alarms"],
+                    "operator_plan", "jezsolar_camera", "jezsolar_alarms", "jezsolar_askue"],
     MIDDLEWARE=["django.contrib.sessions.middleware.SessionMiddleware", "django.middleware.csrf.CsrfViewMiddleware",
                 "django.contrib.auth.middleware.AuthenticationMiddleware", "webapp.views.PublicGate"],
     TEMPLATES=[{"BACKEND":"django.template.backends.django.DjangoTemplates", "APP_DIRS":True,
