@@ -2,7 +2,7 @@ from django.urls import include, path
 from dashboard.urls import urlpatterns as station_urls
 from . import mobile, views
 
-NAMES = {"home", "data", "export_history", "inverter_day", "forecast", "meteo", "meteo_latest",
+NAMES = {"askue", "home", "data", "export_history", "inverter_day", "forecast", "meteo", "meteo_latest",
          "meteo_history", "meteo_export", "sun2000_photo", "smartlogger_photo", "ammonit_photo",
          "camera_current", "camera_image", "camera_manual", "alarm_journal", "alarm_banner", "alarm_ack"}
 patterns = [p for p in station_urls if getattr(p, "name", None) in NAMES]

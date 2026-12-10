@@ -1,0 +1,23 @@
+[Unit]
+Description=JezSolar commercial metering import
+RequiresMountsFor=/mnt/jezsolaraskue
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=scada
+WorkingDirectory=/opt/solar_scada/jezsolar/current
+Environment=PYTHONPATH=/opt/solar_scada/jezsolar/current:/opt/solar_scada/app
+Environment=DJANGO_SETTINGS_MODULE=site_settings
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=jezsolar-askue
+StateDirectoryMode=0700
+ExecStart=/opt/solar_scada/venv/bin/python -B -m django import_askue
+TimeoutStartSec=240
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/mnt/jezsolaraskue

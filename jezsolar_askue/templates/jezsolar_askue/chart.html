@@ -1,0 +1,51 @@
+<script>
+(() => {
+  const rows = JSON.parse(document.getElementById("askue-data").textContent);
+  const el = document.getElementById("plot"), ctx = el.getContext("2d"), hint = document.getElementById("hint");
+  const fmt = new Intl.NumberFormat("ru-RU", {maximumFractionDigits:2});
+  const toggles = [...document.querySelectorAll("[data-line]")];
+  const names = {out:"Отдача", logger:"SmartLogger", plan:"InTech"};
+  let index = rows.reduce((best,row,i) => (row.out ?? -1) > (rows[best].out ?? -1) ? i : best,0);
+  const left = 43, right = 16;
+  function draw() {
+    const w=el.clientWidth,h=el.clientHeight, dpr=window.devicePixelRatio||1;
+    el.width=w*dpr; el.height=h*dpr;ctx.scale(dpr,dpr);
+    const active=toggles.filter(t=>t.checked);
+    const data = active.flatMap(t=>rows.map(r=>r[t.dataset.line])).filter(Number.isFinite);
+    const step = Math.max(1, Math.ceil(Math.max(1,...data)/4/(Math.max(1,...data)>200?50:5))*(Math.max(1,...data)>200?50:5));
+    const x=i=>left+(w-left-right)*i/23, y=v=>h-30-(h-47)*v/(4*step);
+    ctx.font="12px Segoe UI, Arial";ctx.textAlign="right";ctx.fillStyle="#51677d";
+    for(let i=0;i<=4;i++){
+      ctx.strokeStyle="#e2eaf1";ctx.beginPath();ctx.moveTo(left,y(i*step));ctx.lineTo(w-right,y(i*step));ctx.stroke();
+      ctx.fillText(fmt.format(i*step),left-8,y(i*step)+4);
+    }
+    ctx.textAlign="center";
+    for(let i=0;i<24;i+=w<510?4:(w<950?2:1))ctx.fillText(rows[i].label.slice(6,8),x(i),h-9);
+    if(data.length) {
+      ctx.fillStyle="#e9eff7";ctx.fillRect(x(index)-4,10,8,h-38);
+      for(const t of [...active].reverse()) {
+        const k=t.dataset.line,color=t.parentElement.style.getPropertyValue("--inkline");
+        ctx.strokeStyle=color;ctx.lineWidth=k==="out"?2.7:1.9;ctx.setLineDash(k==="plan"?[6,4]:[]);
+        let previous=false;ctx.beginPath();
+        rows.forEach((r,i)=>{
+          if(Number.isFinite(r[k])){
+            if(previous)ctx.lineTo(x(i),y(r[k]));else ctx.moveTo(x(i),y(r[k]));
+          }
+          previous=Number.isFinite(r[k]);
+        });
+        ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=color;
+        rows.forEach((r,i)=>{if(Number.isFinite(r[k])){ctx.beginPath();ctx.arc(x(i),y(r[k]),index===i?4:2.3,0,2*Math.PI);ctx.fill();}});
+      }
+    }
+    hint.textContent=!active.length?'Отметьте ряд для сравнения':!data.length?'Нет данных за выбранный период':
+      [rows[index].label,...active.map(t=>{const k=t.dataset.line,v=rows[index][k];return names[k]+" "+(v===null?"—":fmt.format(v)+" кВт·ч");})].join("   ·   ");
+  }
+  function select(e) {
+    index=Math.max(0,Math.min(23,Math.round((e.clientX-el.getBoundingClientRect().left-left)*23/(el.clientWidth-left-right))));
+    draw();
+  }
+  el.addEventListener("pointermove", select);el.addEventListener("pointerdown",select);
+  el.addEventListener("keydown", e=>{if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();index=Math.min(23,Math.max(0,index+(e.key==="ArrowRight"?1:-1)));draw();}});
+  toggles.forEach(t=>t.addEventListener("change",draw));new ResizeObserver(draw).observe(el);draw();
+})();
+</script>

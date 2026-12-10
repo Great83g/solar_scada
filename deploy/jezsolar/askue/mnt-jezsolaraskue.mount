@@ -1,0 +1,11 @@
+[Unit]
+Description=Read-only JezSolar commercial metering reports
+Wants=network-online.target
+After=network-online.target
+
+[Mount]
+What=//FILE_SERVER/JezSolarASKUE
+Where=/mnt/jezsolaraskue
+Type=cifs
+Options=ro,nosuid,nodev,noexec,_netdev,seal,vers=3.0,credentials=/etc/jezsolar-askue/credentials,uid=scada,gid=scada,forceuid,forcegid,dir_mode=0500,file_mode=0400,iocharset=utf8
+TimeoutSec=35

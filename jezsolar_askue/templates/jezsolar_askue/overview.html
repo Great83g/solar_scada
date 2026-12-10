@@ -1,0 +1,47 @@
+{% load tz %}{% timezone "Asia/Almaty" %}<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>АСКУЭ · JezSolar</title>{% include 'dashboard/navigation_style.html' %}
+<style>
+main{max-width:1710px}.controls,.tools,.legend{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.tools a,.controls a{display:inline-block;text-decoration:none;padding:7px 11px;border:1px solid var(--line);border-radius:7px;background:white}.tools a.primary-button{background:var(--accent);color:white}
+.controls{margin:16px 0 10px}.status{font-size:13px;color:#246652;background:#e8f5ef;padding:8px 12px;border-radius:8px}.warn{background:#fff3d9;color:#815615}.period{font-size:13px;color:var(--muted);margin-bottom:14px}.kpi small{display:block;margin-top:6px}.kpi .value{font-size:clamp(21px,2vw,32px)}.panel{margin-top:15px}.legend{gap:15px;font-size:13px}.legend label{cursor:pointer}.legend input{vertical-align:middle;accent-color:var(--inkline);margin-right:5px}.legend b{color:var(--inkline);font-weight:600}
+#plot{width:100%;height:clamp(240px,31vh,340px);display:block;touch-action:pan-y;position:relative}.hint{font-size:13px;color:#455e75;min-height:24px;line-height:1.6}.scroll th,.scroll td{text-align:right}.scroll th:first-child,.scroll td:first-child{text-align:left;position:sticky;left:0;background:#f4f8fc}.meter{color:#126955;font-weight:600}td:nth-child(6){color:#315e9f}tbody tr:hover{background:#edf5fb}.gap{color:#906021}tfoot{font-weight:600;background:#eff5fb}.notice{padding:12px 15px;margin-top:12px;border-radius:8px;font-size:14px;line-height:1.5}.panel h2{font-size:17px}.details{margin-top:14px;font-size:13px;color:var(--muted)}.details li{overflow-wrap:anywhere;margin:6px 0}
+@media(max-width:1000px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){.tools{gap:5px}.tools a,.controls a{padding:7px 9px}.legend{gap:7px}.legend label{font-size:12px}.controls{gap:6px}.controls input,.controls select{max-width:100%}.kpi-number{gap:2px 5px}.kpi-label{min-height:32px}.kpi small{font-size:12px}.scroll td,.scroll th{padding:9px 8px}}
+</style></head><body>{% include 'dashboard/navigation.html' %}
+<main>
+<header class="page-heading"><div><h1>АСКУЭ</h1><p>Жезказган Солар · Коммерческий учёт на линии 10 кВ</p></div>
+<div class="status{% if warning %} warn{% endif %}">{% if warning %}{{ warning }}{% else %}Папка проверена{% endif %}{% if check %} · {{ check.checked|date:"d.m H:i" }}{% endif %}</div></header>
+<form method="get" class="controls">
+<a href="?date={{ prev }}&amp;mode={{ mode }}" aria-label="Предыдущие сутки">‹</a>
+<input type="date" name="date" value="{{ date }}" aria-label="Дата" required>
+<a href="?date={{ next }}&amp;mode={{ mode }}" aria-label="Следующие сутки">›</a>
+<select name="mode" aria-label="Период"><option value="report"{% if mode == 'report' %} selected{% endif %}>Отчёт АСКУЭ · 04–04</option><option value="local"{% if mode == 'local' %} selected{% endif %}>Сутки станции · 00–24</option></select>
+<button class="primary-button">Показать</button>
+{% if latest %}<a href="?date={{ latest.day|date:'Y-m-d' }}&amp;mode=report">Последний · {{ latest.day|date:'d.m.Y' }}</a>{% endif %}
+</form>
+<div class="period">{{ start|date:"d.m.Y H:i" }} — {{ end|date:"d.m.Y H:i" }} · Астана (UTC+5) · АСКУЭ за {{ counts.out }} из 24 ч</div>
+{% if counts.out < 24 %}<p class="notice warn">{% if not counts.out %}За выбранное время нет показаний АСКУЭ.{% else %}Итоги только за доступные часы.{% endif %}{% if mode == 'local' %} Для часов с 00:00 до 04:00 нужен файл за предыдущую дату.{% endif %} Пропуски отмечены прочерком.</p>{% endif %}
+{% if conflicts %}<p class="notice warn">Есть разные версии отчёта за одни сутки. До проверки используется первая принятая версия. На проверке файлов — {{ conflicts }}.</p>{% endif %}
+<section class="kpi-grid">
+<div class="kpi featured"><div class="kpi-label">Отдача в сеть</div><div class="kpi-number"><span class="value">{{ totals.out|floatformat:2|default:"—" }}</span><span class="unit">кВт·ч</span></div><small>По счётчику 10 кВ</small></div>
+<div class="kpi"><div class="kpi-label">Приём из сети</div><div class="kpi-number"><span class="value">{{ totals.received|floatformat:2|default:"—" }}</span><span class="unit">кВт·ч</span></div><small>По счётчику 10 кВ</small></div>
+<div class="kpi"><div class="kpi-label">Чистая отдача</div><div class="kpi-number"><span class="value">{{ totals.net|floatformat:2|default:"—" }}</span><span class="unit">кВт·ч</span></div><small>Отдача минус приём</small></div>
+<div class="kpi"><div class="kpi-label">SmartLogger минус отдача</div><div class="kpi-number"><span class="value">{{ totals.diff|floatformat:2|default:"—" }}</span><span class="unit">кВт·ч</span></div><small>Общих часов — {{ counts.diff }} из 24</small></div>
+</section>
+<section class="panel"><div class="panel-heading"><h2>Энергия по часам, кВт·ч</h2><div class="legend">
+<label style="--inkline:#18785e"><input type="checkbox" data-line="out" checked><b>Отдача АСКУЭ</b></label>
+<label style="--inkline:#3368b0"><input type="checkbox" data-line="logger" checked><b>SmartLogger</b></label>
+<label style="--inkline:#8754a4"><input type="checkbox" data-line="plan" checked><b>Прогноз InTech</b></label></div></div>
+<canvas id="plot" tabindex="0" aria-label="Почасовая энергия. Выберите час стрелками или касанием. Показания приведены в таблице."></canvas>
+<div class="hint" id="hint" aria-live="polite"></div>
+</section>
+<section class="panel"><div class="panel-heading"><h2>Показания за каждый час</h2><div class="tools">
+<a class="primary-button" href="?date={{ date }}&amp;mode={{ mode }}&amp;download=csv">Скачать CSV</a></div></div>
+<div class="scroll"><table><thead><tr><th>Интервал UTC+5</th><th>Отдача</th><th>Приём</th><th>Сальдо</th><th>Приём ТСН</th><th>SmartLogger</th><th>Разница*</th><th>InTech</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td>{{ r.t|date:"d.m" }} · {{ r.t|date:"H:i" }}–{{ r.end|date:"H:i" }}</td><td class="meter">{{ r.out|floatformat:2|default:"—" }}</td><td>{{ r.received|floatformat:2|default:"—" }}</td><td>{{ r.net|floatformat:2|default:"—" }}</td><td>{{ r.auxiliary|floatformat:2|default:"—" }}</td><td>{{ r.logger|floatformat:2|default:"—" }}</td><td>{{ r.diff|floatformat:2|default:"—" }}</td><td title="{{ r.origin }}">{{ r.plan|floatformat:2|default:"—" }}</td></tr>{% endfor %}</tbody>
+<tfoot><tr><td>Итого, кВт·ч</td><td>{{ totals.out|floatformat:2|default:"—" }}</td><td>{{ totals.received|floatformat:2|default:"—" }}</td><td>{{ totals.net|floatformat:2|default:"—" }}</td><td>{{ totals.auxiliary|floatformat:2|default:"—" }}</td><td>{{ totals.logger|floatformat:2|default:"—" }}</td><td>{{ totals.diff|floatformat:2|default:"—" }}</td><td>{{ totals.plan|floatformat:2|default:"—" }}</td></tr></tfoot></table></div>
+<p class="details">* SmartLogger минус отдача в сеть за часы с обоими измерениями. Доступно часов SmartLogger — {{ counts.logger }}, прогноза InTech — {{ counts.plan }}. ТСН показан отдельно.</p></section>
+{% if issues %}<details class="details"><summary>Файлы, требующие проверки</summary><ul>{% for item in issues %}<li>{{ item.received|date:"d.m H:i" }} · {{ item.filename }} · {{ item.detail }}</li>{% endfor %}</ul></details>{% endif %}
+</main>
+{{ chart|json_script:'askue-data' }}
+{% include 'jezsolar_askue/chart.html' %}
+</body></html>{% endtimezone %}

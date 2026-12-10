@@ -9,7 +9,10 @@ from jezsolar_camera import views as camera_views
 
 from jezsolar_alarms import views as inverter_alarms
 
+from jezsolar_askue import views as askue_views
+
 urlpatterns = [
+    path("askue/", askue_views.overview, name="askue"),
     path("alarms/", inverter_alarms.journal, name="alarm_journal"),
     path("alarms/summary/", inverter_alarms.banner, name="alarm_banner"),
     path("alarms/<int:pk>/ack/", inverter_alarms.acknowledge, name="alarm_ack"),

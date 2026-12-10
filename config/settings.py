@@ -21,6 +21,7 @@ ALLOWED_HOSTS = [
 
 INSTALLED_APPS = [
     "operator_plan",
+    "jezsolar_askue",
     "daphne",
     "django.contrib.admin",
     "django.contrib.auth",
