@@ -1,0 +1,15 @@
+[Unit]
+Description=Solar SCADA AI Assistant
+After=network.target qwen.service jezsolar-dashboard.service
+
+[Service]
+Type=simple
+User=academ
+WorkingDirectory=/home/academ
+ExecStart=/usr/bin/python3.10 /home/academ/solar_ai_preview.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
