@@ -1,6 +1,7 @@
-"""Daily full SCADA dump, with the separate corrected InTech delivery history."""
-from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+"""Nightly SCADA dump with local InTech corrections and internet meter history."""
+import argparse
+from contextlib import closing, contextmanager
+from datetime import datetime, timedelta
 import fcntl
 import hashlib
 import json
@@ -9,16 +10,23 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
+import time
+from zoneinfo import ZoneInfo
 
 DB = 'solar_scada'
-ZONE = timezone(timedelta(hours=5))
+ZONE = ZoneInfo('Asia/Qyzylorda')
+CALENDAR = '*-*-* 02:35:00 Asia/Qyzylorda'
 APP = Path('/opt/solar_scada/jezsolar/current')
 HISTORY = 'intech_delivery.json'
 DUMP = 'solar_scada.dump'
+LEDGER = 'ledger.sqlite3'
+TRAFFIC = Path('/var/lib/jezsolar-traffic') / LEDGER
+TRAFFIC_APP_ID = 0x4A535431
 BASE = Path('/usr/local/lib/jezsolar-db-backup')
 CONF = BASE / 'config.json'
 SCRIPT = BASE / 'backup.py'
@@ -124,7 +132,7 @@ def disks(db):
     result = []
     for num,node in nodes.items():
         uuid = node['uuid']
-        if (not uuid or node['ro'] or node['fstype'] not in ('ext4','xfs')
+        if (not uuid or node['ro'] not in (False,0,'0') or node['fstype'] not in ('ext4','xfs')
                 or not parents[num] or parents[num] & protected
                 or sum(n['uuid']==uuid for n in nodes.values()) != 1):
             continue
@@ -132,6 +140,8 @@ def disks(db):
             if not mount or not re.fullmatch('/[A-Za-z0-9_./-]+',mount):
                 continue
             p = Path(mount)
+            if p.parts[1:2]==('tmp',) or p.parts[1:3]==('var','tmp'):
+                continue
             if (p.resolve()!=p or not p.is_mount() or devnum(p)!=num
                     or os.statvfs(p).f_flag & os.ST_RDONLY
                     or output('findmnt','-nr','-M',p,'-o','FSROOT')!='/'):
@@ -173,6 +183,9 @@ def target(config, db, create=False):
         if create:
             with marker.open('x') as file:
                 file.write(config['id'])
+            flush(marker)
+            flush('.')
+            flush('..')
         require(not marker.is_symlink() and marker.read_text()==config['id'],'Disk marker mismatch')
         yield
     finally:
@@ -211,6 +224,39 @@ def history():
     return raw
 
 
+def open_ledger(path):
+    require(not path.is_symlink() and path.is_file() and path.resolve()==path.absolute(),
+            'Missing or unsafe traffic history')
+    return closing(sqlite3.connect(path.absolute().as_uri()+'?mode=ro', uri=True, timeout=3))
+
+
+def validate_ledger(path):
+    with open_ledger(path) as db:
+        require(db.execute('PRAGMA application_id').fetchone()==(TRAFFIC_APP_ID,),
+                'Unknown traffic database')
+        require(db.execute('PRAGMA integrity_check').fetchall()==[('ok',)],
+                'Traffic integrity check failed')
+        require(db.execute('SELECT last FROM state WHERE id=1').fetchone(),
+                'Missing traffic checkpoint')
+        db.execute('SELECT slot, rx, tx FROM hourly LIMIT 1')
+        db.execute('SELECT start_day, end_day FROM gaps LIMIT 1')
+
+
+def copy_ledger(dest):
+    # SQLite can keep retrying SQLITE_BUSY even after the connection timeout.
+    deadline = time.monotonic()+30
+    def progress(code, remaining, total):
+        require(time.monotonic()<deadline, 'Traffic snapshot timeout')
+    with open_ledger(TRAFFIC) as src, closing(sqlite3.connect(dest)) as dst:
+        src.backup(dst, pages=128, progress=progress, sleep=0.1)
+    validate_ledger(dest)
+
+
+def space_needed(db, traffic):
+    extra = TRAFFIC.stat().st_size if traffic and TRAFFIC.is_file() else 0
+    return db['bytes'] + extra + RESERVE
+
+
 def flush(path):
     fd = os.open(path,os.O_RDONLY)
     try:
@@ -229,7 +275,7 @@ def completed(config):
             info = json.loads((folder/'manifest.json').read_bytes())
             if (info['id']==config['id'] and info['name']==folder.name
                     and info['db']==DB and info['checksums'].get(DUMP)
-                    and set(info['checksums']) <= {DUMP,HISTORY}):
+                    and set(info['checksums']) <= {DUMP,HISTORY,LEDGER}):
                 yield folder,info
         except (ValueError, AttributeError, KeyError, TypeError, OSError, RuntimeError):
             continue
@@ -240,6 +286,8 @@ def verify(folder,info):
         path = folder/name
         require(not path.is_symlink() and path.is_file() and digest(path)==value,
                 f'Checksum failed: {path}')
+    if LEDGER in info['checksums']:
+        validate_ledger(folder/LEDGER)
     return validate_dump(folder/DUMP)
 
 
@@ -267,7 +315,7 @@ def prune(config):
 
 def snapshot(config, db):
     free = shutil.disk_usage('.').free
-    require(free > db['bytes'] + RESERVE, 'Not enough free space for database plus 1 GiB reserve')
+    require(free > space_needed(db, config.get('traffic')), 'Not enough space for databases plus 1 GiB')
     stamp = datetime.now(ZONE)
     name = stamp.strftime('scada-%Y%m%d-%H%M%S-') + secrets.token_hex(4)
     stage = Path(Path(tempfile.mkdtemp(prefix='.partial-', dir='.')).name)
@@ -286,9 +334,17 @@ def snapshot(config, db):
             elif config.get('history'):
                 warnings.append('Previously present InTech history is missing')
             else:
-                print('InTech corrections not installed. Database only.', flush=True)
+                print('No separate InTech corrections file.', flush=True)
         except (OSError,ValueError,RuntimeError,AttributeError) as e:
             warnings.append(f'InTech file: {e}')
+        if config.get('traffic'):
+            try:
+                copy_ledger(stage/LEDGER)
+                checks[LEDGER] = digest(stage/LEDGER)
+            except (OSError,ValueError,RuntimeError,sqlite3.Error) as e:
+                for suffix in ('','-journal','-shm','-wal'):
+                    (stage/(LEDGER+suffix)).unlink(missing_ok=True)
+                warnings.append(f'Traffic history: {e}')
         try:
             sources=latest()
         except subprocess.CalledProcessError:
@@ -336,12 +392,12 @@ IOSchedulingClass=best-effort
 IOSchedulingPriority=7
 TimeoutStartSec=3h
 """,
-        TIMER: """[Unit]
-Description=Daily JezSolar backup at 06:35 station time
+        TIMER: f"""[Unit]
+Description=Nightly JezSolar backup at 02:35 station time
 
 [Timer]
-OnCalendar=*-*-* 01:35:00 UTC
-Persistent=true
+OnCalendar={CALENDAR}
+Persistent=false
 AccuracySec=1s
 
 [Install]
@@ -353,10 +409,12 @@ def inspect():
     run('lsblk','-e','7','-o','NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL')
     db = database()
     print(f"PostgreSQL {db['version']}, {DB} {db['bytes']/1024**2:.1f} MiB")
+    print('Data directory:',db['data'])
     print('Latest records at UTC+5 (plan timestamps can be in the future)')
     for key,value in latest().items():
         print(f'  {key}: {value}')
     print('InTech history file:', 'YES' if history() else 'NOT FOUND')
+    print('Traffic ledger:', 'YES' if TRAFFIC.is_file() else 'NOT FOUND')
     choices=disks(db)
     for i,item in enumerate(choices,1):
         print(f"{i}. {item['device']} -> {item['path']}  {item['free']/1024**3:.1f} GiB free")
@@ -370,40 +428,135 @@ def read_config():
     return json.loads(CONF.read_bytes())
 
 
+def first_due(stamp):
+    due = stamp.replace(hour=2, minute=35, second=0, microsecond=0)
+    return due if stamp<due else due+timedelta(days=1)
+
+
+def check_units(cfg):
+    for name,text in unit_files(cfg).items():
+        file = UNITS / name
+        require(not file.is_symlink() and file.read_text()==text, f'Unexpected unit: {name}')
+        require(output('systemctl','show',name,'--value','-p','FragmentPath')==str(file)
+                and not output('systemctl','show',name,'--value','-p','DropInPaths'),
+                f'Unexpected systemd override: {name}')
+
+
+def timer_status():
+    run('systemctl','is-enabled','--quiet',TIMER)
+    run('systemctl','is-active','--quiet',TIMER)
+    run('systemctl','list-timers','--all',TIMER,'--no-pager')
+    nxt=output('systemctl','show',TIMER,'--value','-p','NextElapseUSecRealtime')
+    require(nxt not in ('','0','n/a','infinity'), 'No next backup scheduled')
+    print('Next run:',nxt,flush=True)
+
+
 def status():
     config=read_config()
     db=database()
-    print('Disk:',config['path'],config['uuid'],'Directory:',FOLDER)
-    run('systemctl','list-timers','--all',TIMER,'--no-pager')
+    print('Disk:',config['path'],config['uuid'],'Directory:',FOLDER,flush=True)
+    check_units(config)
+    timer_status()
     run('journalctl','--no-pager','-u',SERVICE,'-n','14')
+    result = output('systemctl','show',SERVICE,'--value','-p','Result')
+    now = datetime.now(ZONE)
     with target(config,db):
         saved=list(completed(config))
-        require(saved,'No completed backups')
+        if not saved:
+            require(result=='success','First systemd backup failed')
+            if output('systemctl','show',SERVICE,'--value','-p','ActiveState')=='activating':
+                print('IN PROGRESS. No completed backup yet.')
+                return
+            due = datetime.fromisoformat(config['first_due'])
+            require(now<due, 'First scheduled copy missing. Check the journal.')
+            print('WAITING. First backup scheduled for',due.isoformat())
+            return
         folder,info=saved[0]
         print('Snapshots:',len(saved),'Newest:',folder, 'PostgreSQL bytes:',info['bytes'])
         print('Files:',*info['checksums'])
         print('Latest observations at backup:',info['latest'])
         require(not verify(folder, info),'Incomplete table coverage')
-        print('Last archive verified successfully')
         require(not info['warnings'], 'Latest backup has warnings: '+str(info['warnings']))
-        require(datetime.now(ZONE)-datetime.fromisoformat(info['started'])<timedelta(hours=26),
-                'Latest backup is older than 26 hours')
-    run('systemctl','is-enabled',TIMER)
-    run('systemctl','is-active',TIMER)
-    require(output('systemctl','show',SERVICE,'--value','-p','Result')=='success',
-            'Latest systemd run failed')
+        require(not config.get('traffic') or LEDGER in info['checksums'], 'Missing traffic backup')
+        require(not config.get('history') or HISTORY in info['checksums'], 'Missing InTech history')
+        started=datetime.fromisoformat(info['started'])
+        require(timedelta(0)<=now-started<timedelta(hours=26),'Backup timestamp outside last 26 hours')
+        print('Last archive verified successfully')
+    require(result=='success','Latest systemd run failed')
     print('JEZSOLAR BACKUP STATUS OK')
 
 
-def configure():
+def choose(choices, destination, keep):
+    require(choices, 'No suitable second volume. No disk was formatted.')
+    if destination is None:
+        key=input('Choose destination number or Enter to cancel: ').strip()
+        require(key in {str(n+1) for n in range(len(choices))}, 'Cancelled')
+        selected=choices[int(key)-1]
+    else:
+        matches=[v for v in choices if v['path']==destination]
+        require(len(matches)==1,'Selected mount is not an eligible independent disk. No changes.')
+        selected=matches[0]
+    if keep is None:
+        print('Only backup sets created by this installation will be rotated.')
+        answer=input('Keep last 30 backup dates? Enter 30 or 0 to keep all: ').strip()
+        require(answer in ('30','0'),'Cancelled')
+        keep=int(answer)
+    require(keep in (0,30),'Unexpected retention policy')
+    return selected,keep
+
+
+def install_files(cfg, db, source):
+    files=unit_files(cfg)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name,text in files.items():
+            (Path(tmp)/name).write_text(text)
+        run('systemd-analyze','verify',*(Path(tmp)/name for name in files))
+    # Remember only entries created here. Never replace a pre-existing unit or backup.
+    created=[]
+    try:
+        BASE.mkdir(mode=0o700)
+        created.append(BASE)
+        for path,data in ((SCRIPT,source),(CONF,(json.dumps(cfg)+'\n').encode())):
+            with path.open('xb') as f:
+                created.append(path)
+                f.write(data)
+            flush(path)
+        flush(BASE)
+        for name,text in files.items():
+            path=UNITS/name
+            with path.open('x') as f:
+                created.append(path)
+                f.write(text)
+            path.chmod(0o644)
+            flush(path)
+        run('systemctl','daemon-reload')
+        check_units(cfg)
+        with target(cfg,db,create=True):
+            pass
+    except BaseException:
+        for path in reversed(created):
+            if path==BASE:
+                path.rmdir()
+            else:
+                path.unlink(missing_ok=True)
+        if created:
+            subprocess.run(['systemctl','daemon-reload'],check=False)
+        raise
+
+
+def configure(destination=None, keep=None):
     require(output('systemctl','is-active','jezsolar-dashboard.service')=='active',
             'JezSolar service not active')
-    if BASE.exists():
+    source=Path(__file__).read_bytes()
+    if os.path.lexists(BASE):
         private_dir(BASE)
-        require(SCRIPT.read_bytes()==Path(__file__).read_bytes(),'Existing installation differs')
+        require(SCRIPT.read_bytes()==source,'Existing installation differs')
         cfg = read_config()
-        for name,text in unit_files(cfg).items():
-            require((UNITS/name).read_text()==text,'Existing unit differs')
+        require(destination in (None,cfg['path']) and keep in (None,cfg['keep']),
+                'Existing destination or retention differs. No changes.')
+        check_units(cfg)
+        with target(cfg,database()):
+            pass
         print('Using existing configuration.',cfg['path'])
     else:
         for unit in (SERVICE,TIMER):
@@ -412,56 +565,37 @@ def configure():
             require(not os.path.lexists(UNITS/unit) and state.stdout.strip()=='not-found',
                     f'Unit {unit} already exists')
         choices,db=inspect()
-        require(choices, 'No suitable second volume. No disk was formatted.')
-        key=input('Choose destination number or Enter to cancel: ').strip()
-        require(key in {str(n+1) for n in range(len(choices))}, 'Cancelled')
-        selected=choices[int(key)-1]
+        selected,keep=choose(choices,destination,keep)
         root=Path(selected['path'])
         require(not os.path.lexists(root/FOLDER),'Destination folder exists, no changes')
-        require(selected['free']>db['bytes']+RESERVE, 'Insufficient space on destination')
-        print('Only backup sets created by this installation will be rotated.')
-        keep=input('Keep last 30 backup dates? Enter 30 or 0 to keep all: ').strip()
-        require(keep in ('30','0'),'Cancelled')
+        traffic=os.path.lexists(TRAFFIC) or TRAFFIC.parent.exists()
+        if traffic:
+            validate_ledger(TRAFFIC)
+        require(selected['free']>space_needed(db,traffic), 'Insufficient space on destination')
         cfg=dict(path=str(root),uuid=selected['uuid'],id=secrets.token_hex(16),
-                 keep=int(keep),history=bool(history()))
-        print('Full database and available InTech history ->',root/FOLDER)
-        require(input('Type YES to write the first backup and enable daily 06:35 UTC+5: ').strip()=='YES',
-                'Cancelled')
-        files=unit_files(cfg)
-        with target(cfg,db,create=True):
-            pass
-        BASE.mkdir(mode=0o700)
-        SCRIPT.write_bytes(Path(__file__).read_bytes())
-        CONF.write_text(json.dumps(cfg)+'\n')
-        for name,text in files.items():
-            with (UNITS/name).open('x') as f:
-                f.write(text)
-            (UNITS/name).chmod(0o644)
-    run('systemctl','daemon-reload')
-    print('Starting a verified backup. This can take several minutes.',flush=True)
-    try:
-        run('systemctl','start',SERVICE)
-    finally:
-        run('journalctl','--no-pager','-u',SERVICE,'-n','14')
+                 keep=keep,history=bool(history()),traffic=traffic,
+                 first_due=first_due(datetime.now(ZONE)).isoformat())
+        print('Destination:',root/FOLDER,'| Retention:',keep or 'all','| Traffic:',traffic,flush=True)
+        install_files(cfg,db,source)
+    # No immediate export and no catch-up upon reboot.
     run('systemctl','enable','--now',TIMER)
-    run('systemctl','is-active','--quiet',TIMER)
-    run('systemctl','list-timers',TIMER,'--no-pager')
-    print('JEZSOLAR BACKUP OK')
+    timer_status()
+    print('NIGHT TIMER OK | 02:35 UTC+5 | No manual backup started.')
 
 
-def main(cmd):
+def main(cmd, destination=None, keep=None):
     require(os.geteuid()==0, 'Use sudo')
     os.umask(0o077)
     if cmd=='check':
         inspect()
     elif cmd=='install':
-        with open('/run/lock/jezsolar-backup-install.lock','a') as f:
+        with open('/run/jezsolar-db-backup-install.lock','a') as f:
             fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            configure()
+            configure(destination,keep)
     elif cmd=='run':
-        with open('/run/lock/jezsolar-backup.lock','a') as f:
+        config=read_config()
+        with CONF.open('rb') as f:
             fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            config=read_config()
             db=database()
             with target(config,db):
                 snapshot(config,db)
@@ -472,7 +606,14 @@ def main(cmd):
 
 
 if __name__=='__main__':
+    cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('command',choices=('check','install','status','run'))
+    cli.add_argument('--target',help='Exact mount point of the independent disk')
+    cli.add_argument('--keep',type=int,choices=(0,30),help='Successful dates to keep, 0 keeps all')
+    args=cli.parse_args()
+    if args.command!='install' and (args.target is not None or args.keep is not None):
+        cli.error('--target and --keep apply to install only')
     try:
-        main(sys.argv[1])
-    except (RuntimeError,OSError,subprocess.CalledProcessError,ValueError) as e:
+        main(args.command,args.target,args.keep)
+    except (RuntimeError,OSError,subprocess.CalledProcessError,ValueError,sqlite3.Error,EOFError) as e:
         sys.exit('BACKUP ERROR: '+str(e))
