@@ -7,8 +7,8 @@ Type=oneshot
 User=root
 Group=scada
 UMask=0077
-ExecStart=/usr/bin/python3 -E -s -B /opt/solar_scada/jezsolar-traffic/tick.py @INTERFACE@
-WorkingDirectory=/opt/solar_scada/jezsolar-traffic
+ExecStart=/usr/bin/python3 -E -s -B /usr/local/lib/jezsolar-traffic/tick.py @INTERFACE@
+WorkingDirectory=/usr/local/lib/jezsolar-traffic
 Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
 TimeoutStartSec=45
 NoNewPrivileges=yes

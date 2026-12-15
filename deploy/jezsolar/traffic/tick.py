@@ -13,6 +13,7 @@ HOME = Path("/var/lib/jezsolar-traffic")
 
 
 def collect(interface, folder=HOME, now=time.time):
+    meter._route(interface)
     epoch, rx, tx = meter.sample(interface, create=True)
     at = int(now())
     db = folder / "ledger.sqlite3"

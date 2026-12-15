@@ -6,6 +6,7 @@
     <a class="nav-link" href="{% url 'dashboard:forecast' %}"{% if request.resolver_match.url_name == 'forecast' %} aria-current="page"{% endif %}>Прогнозирование</a>
     <a class="nav-link" href="{% url 'dashboard:alarm_journal' %}"{% if request.resolver_match.url_name == 'alarm_journal' %} aria-current="page"{% endif %}>Журнал аварий</a>
     <a class="nav-link" href="{% url 'dashboard:askue' %}"{% if request.resolver_match.url_name == 'askue' %} aria-current="page"{% endif %}>АСКУЭ</a>
+    {% url 'dashboard:traffic' as traffic_link %}{% if traffic_link %}<a class="nav-link" href="{{ traffic_link }}"{% if request.resolver_match.url_name == 'traffic' %} aria-current="page"{% endif %}>Интернет</a>{% endif %}
   </nav>
 </aside>
 <header class="topbar"><span>Мониторинг / JezSolar</span><span>Время станции · UTC+5</span></header>

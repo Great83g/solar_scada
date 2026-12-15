@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Интернет-трафик · JezSolar</title>
+{% include "dashboard/navigation_style.html" %}
+<style>
+.traffic {max-width:1590px;--rx:#3568ac;--tx:#108477}
+.traffic .panel {margin-top:16px}
+.traffic .toolbar,.traffic .legend,.traffic .note,.traffic .kpi small {font-size:13px;color:var(--muted)}
+.traffic .toolbar {justify-content:flex-start}
+.traffic .primary-button {display:flex;align-items:center;gap:7px;padding:8px 14px;border-radius:8px;text-decoration:none}
+.traffic .primary-button:hover {background:#234c80}
+.traffic .flag {background:#fff3d8;color:#80540d;padding:10px 14px;border-radius:8px;margin-bottom:12px}
+.traffic .kpi small {display:block;margin-top:9px}
+.traffic .value {font-size:clamp(22px,2.2vw,34px)}
+.traffic .flow {display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:9px;font-size:13px}
+.traffic .receive {color:var(--rx)}
+.traffic .send {color:#076e65}
+.traffic .track {height:7px;border-radius:8px;overflow:hidden;background:#cedef2;margin:12px 0 7px}
+.traffic .track div {height:100%;background:var(--rx)}
+.traffic .track .over {background:#b95622}
+.traffic .legend {display:flex;flex-wrap:wrap;gap:4px 16px}
+.traffic .legend span::before {content:"";display:inline-block;height:10px;width:10px;margin-right:6px;border-radius:3px}
+.traffic .legend .in::before,.traffic .down {background:var(--rx)}
+.traffic .legend .out::before,.traffic .up {background:var(--tx)}
+.traffic .legend .blank::before,.traffic .empty .stack {background:repeating-linear-gradient(-45deg,#e1e8ef 0 2px,#f7f9fb 2px 6px)}
+.traffic .hours {display:grid;grid-template-columns:repeat(24,minmax(0,1fr));row-gap:16px;margin:18px 0 12px}
+.traffic .hour {position:relative;text-align:center;font-size:12px;color:var(--muted)}
+.traffic .slot {height:150px;border-bottom:1px solid #bdccde;background:repeating-linear-gradient(to top,transparent 0 calc(25% - 1px),#ebf0f4 calc(25% - 1px) 25%);margin-bottom:5px}
+.traffic .stack {display:flex;flex-direction:column;justify-content:flex-end;width:66%;max-width:38px;margin:auto;height:100%;border-radius:4px 4px 0 0;overflow:hidden}
+.traffic .stack i {flex-shrink:1}
+.traffic .hour[tabindex] {cursor:help}
+.traffic .hour[tabindex]:is(:focus,:hover) {outline:2px solid var(--rx);outline-offset:-1px;border-radius:4px;background:#f3f8ff}
+.traffic .tip {display:none;position:absolute;z-index:2;top:4px;left:50%;transform:translateX(-50%);min-width:148px;padding:9px 12px;white-space:nowrap;color:white;background:#1d354c;text-align:left;border-radius:7px;pointer-events:none}
+.traffic .hour:is(:hover,:focus) .tip {display:block}
+.traffic .hour:nth-child(12n+1) .tip,.traffic .hour:nth-child(12n+2) .tip,.traffic .hour:nth-child(12n+3) .tip {left:0;transform:none}
+.traffic .hour:nth-child(12n) .tip,.traffic .hour:nth-child(12n+11) .tip,.traffic .hour:nth-child(12n+10) .tip {right:0;left:auto;transform:none}
+.traffic .tip b {display:block;margin-bottom:3px}
+.traffic :is(th,td):not(:first-child) {text-align:right}
+.traffic tbody tr:hover {background:#f4f8fd}
+.traffic .note {line-height:1.6}
+.traffic .footer {justify-content:flex-start}
+@media(max-width:1190px) {.traffic .kpi-grid {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1000px) {
+  .traffic .hours {grid-template-columns:repeat(12,minmax(0,1fr))}
+  .traffic .slot {height:110px}
+}
+@media(max-width:540px) {
+  .traffic .kpi.featured,.traffic .kpi:last-child {grid-column:1/-1}
+  .traffic .value {font-size:21px}
+  .traffic .kpi {padding:11px}
+  .traffic .toolbar {width:100%;justify-content:space-between}
+  .traffic :is(th,td) {font-size:12px;padding:9px 6px}
+}
+</style>
+</head>
+<body>
+{% include "dashboard/navigation.html" %}
+<main class="traffic">
+  <header class="page-heading">
+    <div><h1>Интернет-трафик</h1><p>Сервер JezSolar · приём и отправка через интернет</p></div>
+    <div class="toolbar">
+      {% if ready %}<span>Замер {{ last }}</span>{% endif %}
+      <a class="primary-button" href="?refresh=1">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>Обновить
+      </a>
+    </div>
+  </header>
+  {% if ready %}
+    {% if stale %}<p class="flag" role="status">Данные устарели. Проверьте службу счётчика. Последний замер {{ last }}.</p>{% endif %}
+    {% if over %}<p class="flag" role="status">Сервер за этот месяц уже израсходовал 50 ГБ или больше. Проверьте остаток пакета у оператора.</p>{% endif %}
+    <section class="kpi-grid" aria-label="Расход интернета">
+      <div class="kpi featured">
+        <div class="kpi-label">Текущий месяц</div>
+        <div class="kpi-number"><span class="value">{{ month.total }}</span><span class="unit">из 50 ГБ</span></div>
+        {% if month.known %}
+          <div class="track" aria-hidden="true"><div{% if over %} class="over"{% endif %} style="width:{{ bar }}%"></div></div>
+          <small>{{ percent }} % пакета{% if month_partial %} · неполный период{% endif %}</small>
+        {% else %}<small>Нет замеров</small>{% endif %}
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Сегодня</div>
+        <div class="kpi-number"><span class="value">{{ today.total }}</span></div>
+        {% if today.known %}
+          <div class="flow"><span class="receive">↓ {{ today.rx }}</span><span class="send">↑ {{ today.tx }}</span></div>
+          {% if today.partial %}<small>Неполные данные</small>{% endif %}
+        {% else %}<small>Нет замеров</small>{% endif %}
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Вчера</div>
+        <div class="kpi-number"><span class="value">{{ yesterday.total }}</span></div>
+        {% if yesterday.known %}
+          <div class="flow"><span class="receive">↓ {{ yesterday.rx }}</span><span class="send">↑ {{ yesterday.tx }}</span></div>
+          {% if yesterday.partial %}<small>Неполные данные</small>{% endif %}
+        {% else %}<small>Нет замеров</small>{% endif %}
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Ориентир на сутки</div>
+        <div class="kpi-number"><span class="value">{{ budget }}</span></div>
+        <small>50 ГБ на все устройства делим на число дней в месяце</small>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-heading">
+        <h2>Сегодня по часам</h2>
+        <div class="legend"><span class="in">↓ Приём</span><span class="out">↑ Отправка</span><span class="blank">Нет замеров</span></div>
+      </div>
+      <div class="hours" role="list" aria-label="Расход по часам, время станции">
+        {% for h in hours %}
+          <div role="listitem" class="hour{% if not h.known %} empty{% endif %}"{% if h.known %} tabindex="0"{% endif %}
+               aria-label="{{ h.label }}:00, {% if h.known %}всего {{ h.total }}, приём {{ h.rx }}, отправка {{ h.tx }}{% else %}нет замеров{% endif %}">
+            <div class="slot" aria-hidden="true"><div class="stack">{% if h.known %}<i class="up" style="height:{{ h.up }}%"></i><i class="down" style="height:{{ h.down }}%"></i>{% endif %}</div></div>
+            {{ h.label }}
+            {% if h.known %}<div aria-hidden="true" class="tip"><b>{{ h.label }}:00 · {{ h.total }}</b>↓ Приём {{ h.rx }}<br>↑ Отправка {{ h.tx }}</div>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      <p class="note">Выберите час, чтобы увидеть объём. Высота столбцов рассчитана относительно самого загруженного часа.</p>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><h2>Расход по дням</h2><span class="note">За 31 день · UTC+5</span></div>
+      <div class="scroll">
+        <table aria-label="Трафик сервера за 31 день">
+          <thead><tr><th scope="col">Дата</th><th scope="col">↓ Приём</th><th scope="col">↑ Отправка</th><th scope="col">Всего</th></tr></thead>
+          <tbody>{% for d in days %}
+            <tr>
+              <td>{{ d.label }}{% if d.partial and d.known %}<span class="amber"> *</span>{% endif %}</td>
+              <td class="receive">{{ d.rx }}</td><td class="send">{{ d.tx }}</td><td><strong>{{ d.total }}</strong></td>
+            </tr>
+          {% endfor %}</tbody>
+        </table>
+      </div>
+      <p class="note">* Неполные данные. Прочерк означает, что замеров нет.</p>
+    </section>
+    <footer class="footer">
+      <span>Начало учёта {{ first }}{% if gaps %} · Перерывов в измерениях {{ gaps }}{% endif %}</span>
+      <span>Обмен в локальной сети и собственный трафик Ammonit исключены. Общий расход SIM-карты уточняйте у оператора. 1 ГБ = 1000 МБ.</span>
+    </footer>
+  {% else %}
+    <section class="panel"><h2>Замеров пока нет</h2><p>Обновите страницу через минуту. Если данные не появятся, проверьте службу счётчика.</p></section>
+  {% endif %}
+</main>
+</body>
+</html>

@@ -36,3 +36,6 @@ urlpatterns = [
     path("meteo/history.xlsx", meteo.export, name="meteo_export"),
     path("demo/", dashboard, name="demo"),
 ]
+
+from .traffic import overview as traffic_overview
+urlpatterns += [path("traffic/", traffic_overview, name="traffic")]
