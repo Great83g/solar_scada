@@ -13,7 +13,7 @@ Environment=DJANGO_SETTINGS_MODULE=site_settings
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=jezsolar-askue
 StateDirectoryMode=0700
-ExecStart=/opt/solar_scada/venv/bin/python -B -m django import_askue
+ExecStart=/opt/solar_scada/venv/bin/python -B -m django import_askue --daily
 TimeoutStartSec=240
 UMask=0077
 NoNewPrivileges=yes

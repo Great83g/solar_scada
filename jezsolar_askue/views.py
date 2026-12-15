@@ -107,8 +107,8 @@ def overview(request):
     check = FolderCheck.objects.filter(pk=1).first()
     message = 'Ожидается первая проверка папки'
     if check:
-        message = check.message or ('Папка давно не проверялась' if now-check.checked>timedelta(minutes=15) else '')
-    if not message and (not latest or latest.day < local_now.date()-DAY) and local_now.hour >= 6:
+        message = check.message or ('Папка давно не проверялась' if now-check.checked>timedelta(hours=25) else '')
+    if not message and (not latest or latest.day < local_now.date()-DAY) and local_now.time() >= time(7, 45):
         message = 'Нет свежего отчёта за вчера'
     totals, counts = {}, {}
     for k in ('out','received','net','auxiliary','diff','logger','plan'):

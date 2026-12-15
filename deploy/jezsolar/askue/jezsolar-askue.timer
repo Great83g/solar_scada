@@ -1,10 +1,9 @@
 [Unit]
-Description=Check new JezSolar metering reports every five minutes
+Description=Check new JezSolar metering reports once a day
 
 [Timer]
-OnBootSec=90s
-OnCalendar=*-*-* *:00/5:00
-Persistent=yes
+OnCalendar=*-*-* 07:30:00 Asia/Qyzylorda
+Persistent=no
 AccuracySec=10s
 Unit=jezsolar-askue.service
 

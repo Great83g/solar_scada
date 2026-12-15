@@ -185,7 +185,15 @@ def install():
         run("systemctl","restart",WEB,PUBLIC)
         check_web()
         public.check_service(address)
-        run('systemctl','start',SERVICE)
+        # Fresh installations alone can opt into reading an entire empty history.
+        state = Path('/var/lib/jezsolar-askue')
+        if not state.exists():
+            run('install','-d','-o','scada','-m','0700',str(state))
+        as_scada(local, '-c', '''import django
+django.setup()
+from django.core.management import call_command
+from jezsolar_askue.models import Receipt
+call_command("import_askue", initial_load=not Receipt.objects.exists())''')
         run('systemctl','enable','--now',TIMER)
         run('systemctl','is-active','--quiet',TIMER)
     except BaseException:

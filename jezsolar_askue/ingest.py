@@ -1,12 +1,10 @@
 import hashlib
 import json
-import os
-import stat
-import time
 from decimal import Decimal
 
 from django.db import transaction
 from django.utils import timezone
+from .incremental import IndexErrorAskue, collect
 from .models import FolderCheck, MeterHour, Receipt
 from .reader import LIMIT, InvalidReport, parse
 
@@ -58,40 +56,26 @@ def approve(digest):
     rec.save(update_fields=['status','detail'])
 
 
-def scan(folder):
-    stats = dict(active=0, seen=0, duplicate=0, conflict=0, rejected=0, pending=0, unreadable=0)
-    files = 0
+def scan(folder, state=None, *, preview=False, seed_existing=False, initial_load=False):
+    inspect_only = preview or seed_existing
     try:
-        for path in sorted(folder.iterdir()):
-            if path.name.startswith(('~$', '.')) or path.suffix.lower() != '.xlsx':
-                continue
-            files += 1
-            try:
-                info = path.lstat()
-                if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
-                    stats['unreadable'] += 1
-                    continue
-                if time.time() - info.st_mtime < 30:
-                    stats['pending'] += 1
-                    continue
-                with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
-                    end = os.fstat(src.fileno())
-                    if not stat.S_ISREG(end.st_mode):
-                        stats['unreadable'] += 1
-                        continue
-                    body = src.read(LIMIT+1)
-                    end = os.fstat(src.fileno())
-                if (info.st_mtime_ns,info.st_size,info.st_ino) != (end.st_mtime_ns,end.st_size,end.st_ino) or len(body)!=info.st_size:
-                    stats['pending'] += 1
-                    continue
-            except OSError:
-                stats['unreadable'] += 1
-                continue
-            stats[receive(path.name,body)] += 1
-    except OSError:
-        FolderCheck.objects.update_or_create(pk=1, defaults=dict(checked=timezone.now(), files=files,
-                                              message="Общая папка недоступна. Ранее принятые данные сохранены."))
+        receipts = Receipt.objects.values_list('filename', 'digest', 'received')
+        stats = collect(folder, state, receipts, receive, LIMIT, preview=preview,
+                        seed_existing=seed_existing, initial_load=initial_load)
+    except (IndexErrorAskue, OSError) as exc:
+        if not inspect_only:
+            message = str(exc) if isinstance(exc, IndexErrorAskue) else "Ошибка доступа к папке или индексу АСКУЭ"
+            FolderCheck.objects.update_or_create(pk=1, defaults=dict(checked=timezone.now(), files=0,
+                                                   message=message[:200]))
         raise
-    warning = f"Не прочитано файлов: {stats['unreadable']}" if stats['unreadable'] else ''
-    FolderCheck.objects.update_or_create(pk=1, defaults=dict(checked=timezone.now(), files=files, message=warning))
+    if not inspect_only:
+        warnings = []
+        if stats['unreadable']:
+            warnings.append(f"Не прочитано файлов: {stats['unreadable']}")
+        if stats['pending']:
+            warnings.append(f"Файлы ещё записываются: {stats['pending']}")
+        if not stats['files']:
+            warnings.append("В папке нет отчётов XLSX")
+        FolderCheck.objects.update_or_create(pk=1, defaults=dict(checked=timezone.now(), files=stats['files'],
+                                               message=". ".join(warnings)))
     return stats
