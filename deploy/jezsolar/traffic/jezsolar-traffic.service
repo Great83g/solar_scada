@@ -1,0 +1,20 @@
+[Unit]
+Description=Sample JezSolar Internet IP counters
+After=network.target nftables.service
+
+[Service]
+Type=oneshot
+User=root
+Group=scada
+UMask=0077
+ExecStart=/usr/bin/python3 -E -s -B /opt/solar_scada/jezsolar-traffic/tick.py @INTERFACE@
+WorkingDirectory=/opt/solar_scada/jezsolar-traffic
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+TimeoutStartSec=45
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+RestrictAddressFamilies=AF_NETLINK AF_UNIX AF_INET AF_INET6
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/jezsolar-traffic

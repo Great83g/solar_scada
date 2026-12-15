@@ -1,0 +1,11 @@
+[Unit]
+Description=Record JezSolar traffic every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Persistent=false
+Unit=jezsolar-traffic.service
+
+[Install]
+WantedBy=timers.target
