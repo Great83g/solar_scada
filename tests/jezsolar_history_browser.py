@@ -176,7 +176,7 @@ if __name__ == "__main__":
         SECRET_KEY="test",
         ROOT_URLCONF=__name__,
         INSTALLED_APPS=["django.contrib.auth", "django.contrib.contenttypes", "dashboard", "operator_plan",
-                        "jezsolar_alarms", "jezsolar_camera"],
+                        "jezsolar_alarms", "jezsolar_camera", "jezsolar_askue"],
         TEMPLATES=[{"BACKEND": "django.template.backends.django.DjangoTemplates", "APP_DIRS": True}],
     )
     django.setup()
