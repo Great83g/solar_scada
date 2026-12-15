@@ -76,6 +76,7 @@
         <div class="kpi-label">Текущий месяц</div>
         <div class="kpi-number"><span class="value">{{ month.total }}</span><span class="unit">из 50 ГБ</span></div>
         {% if month.known %}
+          <div class="flow"><span class="receive">↓ {{ month.rx }}</span><span class="send">↑ {{ month.tx }}</span></div>
           <div class="track" aria-hidden="true"><div{% if over %} class="over"{% endif %} style="width:{{ bar }}%"></div></div>
           <small>{{ percent }} % пакета{% if month_partial %} · неполный период{% endif %}</small>
         {% else %}<small>Нет замеров</small>{% endif %}

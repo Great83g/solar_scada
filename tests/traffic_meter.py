@@ -9,7 +9,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy/jezsolar/traffic"))
+if "meter" not in sys.modules:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy/jezsolar/traffic"))
 import meter
 
 IFACE = "testwan0"
@@ -111,11 +112,17 @@ def namespace_smoke():
         raise RuntimeError("Run with sudo unshare --net in a new namespace")
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     subprocess.run(["ip", "-6", "addr", "add", "2001:db8::2/128", "dev", "lo", "nodad"], check=True)
+    # Both peer addresses exist only on this disposable loopback, no default route.
+    for ip in ("192.168.99.50", "198.20.0.8"):
+        subprocess.run(["ip", "-4", "addr", "add", ip + "/32", "dev", "lo"], check=True)
     with patch.object(meter, "_route"):
         meter.preflight("lo")
         try:
             first = meter.sample("lo", create=True)
-            for family, ip in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "2001:db8::2")):
+            for family, ip, size in ((socket.AF_INET, "127.0.0.1", 0),
+                                     (socket.AF_INET, "192.168.99.50", 0),
+                                     (socket.AF_INET, "198.20.0.8", 32),
+                                     (socket.AF_INET6, "2001:db8::2", 52)):
                 with socket.socket(family, socket.SOCK_DGRAM) as udp:
                     udp.settimeout(1)
                     udp.bind((ip, 0))
@@ -123,10 +130,9 @@ def namespace_smoke():
                     if udp.recv(4) != b"test":
                         raise RuntimeError("Loopback test failed")
                 reading = meter.sample("lo")
-                if family == socket.AF_INET and reading != first:
-                    raise RuntimeError("Loopback IPv4 should not be counted")
-                if family == socket.AF_INET6 and reading != (first[0], first[1]+52, first[2]+52):
-                    raise RuntimeError("Expected one 52-byte IPv6 UDP datagram per direction")
+                if reading != (first[0], first[1]+size, first[2]+size):
+                    raise RuntimeError(f"Expected {size} bytes per direction for {ip}, got {reading}")
+                first = reading
         except Exception:
             subprocess.run(["nft", "-j", "list", "table", "inet", meter.TABLE])
             raise

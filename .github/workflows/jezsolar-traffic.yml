@@ -21,6 +21,7 @@ jobs:
         run: |
           python3 -B tests/traffic_ledger.py
           python3 -B tests/traffic_meter.py
+          python3 -B tests/traffic_install.py
       - name: Test counters on isolated loopback
         run: |
           if ! command -v nft >/dev/null; then sudo apt-get -qq update && sudo apt-get -y install nftables; fi

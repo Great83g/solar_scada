@@ -164,7 +164,8 @@ def restart(address):
 def print_status():
     data = ledger.report(HOME / 'ledger.sqlite3', int(time.time()))
     now = datetime.now(ledger.ZONE)
-    print('TIMER', system('show', TIMER, '--property=ActiveState', '--value'))
+    active = system('show', TIMER, '-p', 'ActiveState', '--value')
+    print('TIMER', active)
     print('LAST', datetime.fromtimestamp(data['last'], ledger.ZONE).isoformat(), 'gaps', data['gaps'])
     for name, keys in [('TODAY', [now.date().isoformat()]),
                        ('MONTH', [k for k in data['days'] if k.startswith(now.strftime('%Y-%m-'))])]:
@@ -174,6 +175,7 @@ def print_status():
             continue
         rx, tx = (sum(v) for v in zip(*values))
         print(f'{name} RX={rx:,} B  TX={tx:,} B  TOTAL={(rx+tx)/1000000:.4f} MB')
+    require(active == 'active', 'Таймер счётчика остановлен.')
     require(not data['stale'], 'Данные устарели. Проверьте журнал jezsolar-traffic.service.')
 
 
