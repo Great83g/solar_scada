@@ -9,6 +9,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
+from operator_plan.forecast_conditional import fetch_snapshot
 from operator_plan.formats import quantity, TZ
 from operator_plan.models import MorningDay, MorningIssue, PlanSync
 
@@ -57,6 +58,7 @@ class Command(BaseCommand):
     help = "Получить сохранённый выпуск прогноза по действующему соединению InTech"
 
     def add_arguments(self, parser):
+        parser.add_argument("--if-changed", action="store_true", help="Условное получение снимков после обновления InTech")
         parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/jezsolar-plan"))
 
     def handle(self, *args, **options):
@@ -69,7 +71,10 @@ class Command(BaseCommand):
                            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o",
                            f"UserKnownHostsFile={state / 'known_hosts'}", "-o", "ConnectTimeout=12",
                            "--", target, "issued"]
-                result = subprocess.run(command, stdout=subprocess.PIPE, timeout=150, check=True)
-                self.stdout.write(store_issue(json.loads(result.stdout)))
+                with fetch_snapshot(command, state, "issued", enabled=options["if_changed"]) as (body, reused, size):
+                    message = store_issue(json.loads(body))
+                if options["if_changed"]:
+                    self.stdout.write(f"issued cached={int(reused)} response_bytes={size}")
+                self.stdout.write(message)
         except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
             raise CommandError(str(exc)) from exc

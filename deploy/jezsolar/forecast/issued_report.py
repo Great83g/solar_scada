@@ -99,6 +99,13 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, required=True)
     args = parser.parse_args()
     mode = os.environ.get("SSH_ORIGINAL_COMMAND")
+    previous = None
+    if mode and mode.startswith("if-changed "):
+        from forecast_conditional import parse_request, fingerprint, UNCHANGED
+        try:
+            previous, mode = parse_request(mode)
+        except ValueError as exc:
+            sys.exit(str(exc))
     if mode not in {"issued", "irradiance-archive"}:
         sys.exit("Ожидается чтение утреннего выпуска")
     with contextlib.redirect_stdout(sys.stderr):
@@ -112,4 +119,7 @@ if __name__ == "__main__":
         if not reader.is_active:
             sys.exit("Пользователь чтения станции отключён")
         data = archive_sun(reader) if mode == "irradiance-archive" else snapshot(reader)
+    if previous is not None and previous == fingerprint(mode, data):
+        sys.stdout.buffer.write(UNCHANGED)
+        sys.exit(0)
     print(json.dumps(data, separators=(",", ":")))

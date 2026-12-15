@@ -74,6 +74,13 @@ if __name__ == "__main__":
         parser.add_argument("--" + arg, required=True)
     opts = parser.parse_args()
     mode = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    previous = None
+    if mode and mode.startswith("if-changed "):
+        from forecast_conditional import parse_request, fingerprint, UNCHANGED
+        try:
+            previous, mode = parse_request(mode)
+        except ValueError as exc:
+            sys.exit(str(exc))
     refresh = mode.startswith("refresh-")
     if refresh:
         mode = mode.removeprefix("refresh-")
@@ -81,6 +88,9 @@ if __name__ == "__main__":
         sys.exit("Доступно только чтение прогнозов станции")
     with contextlib.redirect_stdout(sys.stderr):
         snapshot = export(opts, mode)
+    if previous is not None and previous == fingerprint(mode, snapshot):
+        sys.stdout.buffer.write(UNCHANGED)
+        sys.exit(0)
     content = json.dumps(snapshot, separators=(",", ":")).encode()
     if mode in {"issued", "irradiance-archive"}:
         sys.stdout.buffer.write(content)
